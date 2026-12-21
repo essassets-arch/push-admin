@@ -3,25 +3,31 @@ using System.Collections.Generic;
 using ESS.MultiGameNotifications.Core;
 using ESS.MultiGameNotifications.Models;
 using ESS.MultiGameNotifications.Utilities;
+using UnityEngine;
 
 namespace ESS.MultiGameNotifications.Handlers
 {
     /// <summary>
-    /// Handles background and terminated-app notification opens and validates deep links
-    /// against an explicit per-game scheme allowlist while preserving non-push OAuth routes
-    /// (e.g., carromclash://oauth).
+    /// Handles background and terminated-app notification opens, redirects validated public HTTPS
+    /// click URLs to the device browser (when AutoOpenHttpsClickUrls is enabled), and validates
+    /// in-game deep links against an explicit per-game scheme allowlist while preserving non-push
+    /// OAuth routes (e.g., carromclash://oauth).
     /// </summary>
     public sealed class ESSNotificationOpenHandler
     {
         private readonly ESSNotificationSettings _settings;
+        private readonly Action<string> _externalUrlOpener;
         private readonly HashSet<string> _handledOpenKeys = new HashSet<string>(StringComparer.Ordinal);
 
         public event Action<ESSNotificationPayload> NotificationOpened;
         public event Action<string, ESSNotificationPayload> DeepLinkValidated;
 
-        public ESSNotificationOpenHandler(ESSNotificationSettings settings)
+        public ESSNotificationOpenHandler(
+            ESSNotificationSettings settings,
+            Action<string> externalUrlOpener = null)
         {
             _settings = settings;
+            _externalUrlOpener = externalUrlOpener ?? Application.OpenURL;
         }
 
         public bool HandleNotificationOpen(ESSNotificationPayload payload)
@@ -41,15 +47,33 @@ namespace ESS.MultiGameNotifications.Handlers
             _handledOpenKeys.Add(openKey);
             NotificationOpened?.Invoke(payload);
 
-            if (!string.IsNullOrWhiteSpace(payload.DeepLink))
+            string destination = !string.IsNullOrWhiteSpace(payload.ClickUrl)
+                ? payload.ClickUrl
+                : payload.DeepLink;
+
+            if (!string.IsNullOrWhiteSpace(destination))
             {
-                if (IsDeepLinkAllowed(payload.DeepLink, out string rejectionReason))
+                if (IsDeepLinkAllowed(destination, out string rejectionReason))
                 {
-                    DeepLinkValidated?.Invoke(payload.DeepLink, payload);
+                    DeepLinkValidated?.Invoke(destination, payload);
+
+                    bool shouldAutoOpenWeb = _settings == null || _settings.AutoOpenHttpsClickUrls;
+                    if (shouldAutoOpenWeb &&
+                        destination.Trim().StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                    {
+                        try
+                        {
+                            _externalUrlOpener?.Invoke(destination.Trim());
+                        }
+                        catch (Exception ex)
+                        {
+                            ESSNotificationLogger.Warn($"Could not open notification click URL '{destination}': {ex.Message}");
+                        }
+                    }
                 }
                 else
                 {
-                    ESSNotificationLogger.Warn($"Blocked push deep link '{payload.DeepLink}': {rejectionReason}");
+                    ESSNotificationLogger.Warn($"Blocked push destination '{destination}': {rejectionReason}");
                 }
             }
 

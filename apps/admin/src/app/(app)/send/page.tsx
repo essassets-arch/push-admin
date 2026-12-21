@@ -7,18 +7,26 @@ import {
   Bell,
   CalendarClock,
   CheckCircle2,
+  ExternalLink,
   FileText,
   FlaskConical,
   Image as ImageIcon,
   Layers,
+  Link2,
+  MessageSquareText,
   Plus,
   Save,
+  Search,
   Send,
   Smartphone,
   Trash2,
   Users,
 } from 'lucide-react';
-import { renderTemplateString } from '@ess-push/shared';
+import {
+  isSafeClickUrl,
+  isSafePublicHttpsUrl,
+  renderTemplateString,
+} from '@ess-push/shared';
 import { useAuth } from '@/components/auth/AuthContext';
 import {
   Button,
@@ -29,19 +37,71 @@ import {
   useToast,
 } from '@/components/ui/Primitives';
 import { ApiError, apiFetch } from '@/lib/api-client';
-import { formatIstDateTime, formatNumber, formatUtcDateTime, languageLabel } from '@/lib/format';
+import {
+  formatIstDateTime,
+  formatNumber,
+  formatUtcDateTime,
+  humanStatusLabel,
+  languageLabel,
+} from '@/lib/format';
 import type {
   GameListItem,
   InstallationItem,
+  NotificationType,
   TargetEstimateResponse,
   TemplateItem,
 } from '@/lib/types';
 
-type TargetMode = 'SINGLE_GAME' | 'SELECTED_GAMES' | 'ALL_GAMES' | 'TOPIC' | 'SEGMENT';
+type TargetMode =
+  | 'SINGLE_GAME'
+  | 'SELECTED_GAMES'
+  | 'ALL_GAMES'
+  | 'SPECIFIC_DEVICES'
+  | 'TOPIC'
+  | 'SEGMENT';
 
 interface KvPair {
   key: string;
   value: string;
+}
+
+const NOTIFICATION_TYPE_OPTIONS: Array<{
+  key: NotificationType;
+  label: string;
+  shortLabel: string;
+  description: string;
+  icon: 'text' | 'image' | 'image_url';
+}> = [
+  {
+    key: 'TEXT',
+    label: 'Normal Text',
+    shortLabel: 'Text',
+    description: 'Title, message & app icon. Opens the game when tapped.',
+    icon: 'text',
+  },
+  {
+    key: 'IMAGE',
+    label: 'Image Notification',
+    shortLabel: 'Image',
+    description: 'Large promotional banner image displayed in the expanded notification.',
+    icon: 'image',
+  },
+  {
+    key: 'IMAGE_URL',
+    label: 'Image + Clickable URL',
+    shortLabel: 'Image + URL',
+    description: 'Large promotional image plus a webpage or in-game screen tap redirect.',
+    icon: 'image_url',
+  },
+];
+
+function inferTemplateNotificationType(tpl: TemplateItem): NotificationType {
+  if (tpl.notificationType) return tpl.notificationType;
+  const hasImg = Boolean(tpl.imageUrl?.trim());
+  const hasClick = Boolean((tpl.clickUrl || tpl.deepLink)?.trim());
+  if (hasImg && hasClick) return 'IMAGE_URL';
+  if (hasImg) return 'IMAGE';
+  return 'TEXT';
 }
 
 function SendComposerContent() {
@@ -68,6 +128,13 @@ function SendComposerContent() {
   const [segPermission, setSegPermission] = useState('');
   const [segActiveDays, setSegActiveDays] = useState('');
 
+  // Specific Users (devices) targeting state
+  const [specificDevices, setSpecificDevices] = useState<InstallationItem[]>([]);
+  const [loadingSpecificDevices, setLoadingSpecificDevices] = useState(false);
+  const [specificGameFilter, setSpecificGameFilter] = useState('');
+  const [specificDeviceSearch, setSpecificDeviceSearch] = useState('');
+  const [selectedInstallationIds, setSelectedInstallationIds] = useState<string[]>([]);
+
   // Live audience estimate
   const [estimate, setEstimate] = useState<TargetEstimateResponse | null>(null);
   const [estimating, setEstimating] = useState(false);
@@ -78,12 +145,14 @@ function SendComposerContent() {
   const [templateVars, setTemplateVars] = useState<Record<string, string>>({});
 
   // Notification content
+  const [notificationType, setNotificationType] = useState<NotificationType>('TEXT');
   const [campaignName, setCampaignName] = useState('');
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [imageUrl, setImageUrl] = useState('');
+  const [imagePreviewStatus, setImagePreviewStatus] = useState<'idle' | 'loaded' | 'error'>('idle');
   const [category, setCategory] = useState('general');
-  const [deepLink, setDeepLink] = useState('');
+  const [clickUrl, setClickUrl] = useState('');
   const [language, setLanguage] = useState('en');
   const [priority, setPriority] = useState<'HIGH' | 'NORMAL'>('HIGH');
   const [customDataPairs, setCustomDataPairs] = useState<KvPair[]>([]);
@@ -125,11 +194,12 @@ function SendComposerContent() {
           const tpl = tRes.items.find((t) => t.id === preselectedTemplateId);
           if (tpl) {
             setSelectedTemplateId(tpl.id);
+            setNotificationType(inferTemplateNotificationType(tpl));
             setTitle(tpl.title);
             setBody(tpl.body);
             setLanguage(tpl.language);
             setImageUrl(tpl.imageUrl || '');
-            setDeepLink(tpl.deepLink || '');
+            setClickUrl(tpl.clickUrl || tpl.deepLink || '');
             setCampaignName(`${tpl.name} Campaign`);
           }
         }
@@ -141,11 +211,49 @@ function SendComposerContent() {
   }, [preselectedGameId, preselectedTemplateId, pushToast]);
 
   const eligibleGames = useMemo(() => games.filter((g) => g.targetingEnabled), [games]);
+  const eligibleGameIdSet = useMemo(() => new Set(eligibleGames.map((g) => g.id)), [eligibleGames]);
   const disabledGames = useMemo(() => games.filter((g) => !g.targetingEnabled), [games]);
   const activeSingleGame = useMemo(
     () => eligibleGames.find((g) => g.id === selectedGameIds[0]) || null,
     [eligibleGames, selectedGameIds],
   );
+
+  // Load registered active devices when Specific Users mode is active
+  useEffect(() => {
+    if (targetMode !== 'SPECIFIC_DEVICES') return;
+    let cancelled = false;
+    setLoadingSpecificDevices(true);
+    const qs = new URLSearchParams({ limit: '100', status: 'ACTIVE', tokenStatus: 'VALID' });
+    if (specificGameFilter) qs.set('gameId', specificGameFilter);
+    apiFetch<{ items: InstallationItem[] }>(`/installations?${qs.toString()}`)
+      .then((res) => {
+        if (cancelled) return;
+        const eligibleOnly = res.items.filter((d) => eligibleGameIdSet.has(d.gameId));
+        setSpecificDevices(eligibleOnly);
+      })
+      .catch(() => {
+        if (!cancelled) setSpecificDevices([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingSpecificDevices(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [targetMode, specificGameFilter, eligibleGameIdSet]);
+
+  const filteredSpecificDevices = useMemo(() => {
+    const q = specificDeviceSearch.trim().toLowerCase();
+    if (!q) return specificDevices;
+    return specificDevices.filter(
+      (d) =>
+        d.game.name.toLowerCase().includes(q) ||
+        (d.deviceModel || '').toLowerCase().includes(q) ||
+        d.appVersion.toLowerCase().includes(q) ||
+        d.fcmTokenMasked.toLowerCase().includes(q) ||
+        d.installationUuid.toLowerCase().includes(q),
+    );
+  }, [specificDevices, specificDeviceSearch]);
 
   const computedTopicName = useMemo(() => {
     if (targetMode !== 'TOPIC' || !activeSingleGame) return undefined;
@@ -173,10 +281,21 @@ function SendComposerContent() {
     return Number.isNaN(d.getTime()) ? null : d.toISOString();
   }, [scheduleDateIst, scheduleTimeIst]);
 
+  // Reset image preview state whenever imageUrl changes
+  useEffect(() => {
+    setImagePreviewStatus('idle');
+  }, [imageUrl, notificationType]);
+
   // Live debounced audience estimate
   useEffect(() => {
     if (loadingCatalog) return;
-    if (targetMode !== 'ALL_GAMES' && selectedGameIds.length === 0) {
+    if (targetMode === 'SPECIFIC_DEVICES') {
+      if (selectedInstallationIds.length === 0) {
+        setEstimate(null);
+        setEstimateError('Select at least one active player device to target.');
+        return;
+      }
+    } else if (targetMode !== 'ALL_GAMES' && selectedGameIds.length === 0) {
       setEstimate(null);
       setEstimateError('Select at least one eligible game to estimate audience.');
       return;
@@ -192,7 +311,12 @@ function SendComposerContent() {
           signal: controller.signal,
           body: {
             targetMode,
-            gameIds: targetMode === 'ALL_GAMES' ? undefined : selectedGameIds,
+            gameIds:
+              targetMode === 'ALL_GAMES' || targetMode === 'SPECIFIC_DEVICES'
+                ? undefined
+                : selectedGameIds,
+            targetInstallationIds:
+              targetMode === 'SPECIFIC_DEVICES' ? selectedInstallationIds : undefined,
             topicName: computedTopicName,
             segmentFilter: computedSegmentFilter,
           },
@@ -212,7 +336,14 @@ function SendComposerContent() {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [loadingCatalog, targetMode, selectedGameIds, computedTopicName, computedSegmentFilter]);
+  }, [
+    loadingCatalog,
+    targetMode,
+    selectedGameIds,
+    selectedInstallationIds,
+    computedTopicName,
+    computedSegmentFilter,
+  ]);
 
   const selectedTemplate = useMemo(
     () => templates.find((t) => t.id === selectedTemplateId) || null,
@@ -221,11 +352,13 @@ function SendComposerContent() {
 
   const applyTemplate = () => {
     if (!selectedTemplate) return;
+    const inferredType = inferTemplateNotificationType(selectedTemplate);
+    setNotificationType(inferredType);
     setTitle(renderTemplateString(selectedTemplate.title, templateVars));
     setBody(renderTemplateString(selectedTemplate.body, templateVars));
     setLanguage(selectedTemplate.language);
-    if (selectedTemplate.imageUrl) setImageUrl(selectedTemplate.imageUrl);
-    if (selectedTemplate.deepLink) setDeepLink(selectedTemplate.deepLink);
+    setImageUrl(selectedTemplate.imageUrl || '');
+    setClickUrl(selectedTemplate.clickUrl || selectedTemplate.deepLink || '');
     if (!campaignName.trim()) setCampaignName(`${selectedTemplate.name} Campaign`);
     const payloadEntries = Object.entries(selectedTemplate.customPayloadJson || {}).map(([k, v]) => ({
       key: k,
@@ -244,35 +377,85 @@ function SendComposerContent() {
     return out;
   };
 
-  const validateComposer = (): string | null => {
+  const imageUrlTrimmed = imageUrl.trim();
+  const clickUrlTrimmed = clickUrl.trim();
+  const imageUrlIsValidHttps = imageUrlTrimmed ? isSafePublicHttpsUrl(imageUrlTrimmed) : false;
+  const clickUrlIsValid = clickUrlTrimmed ? isSafeClickUrl(clickUrlTrimmed) : false;
+  const clickUrlIsWebpage = /^https:\/\//i.test(clickUrlTrimmed);
+
+  const validateComposer = useCallback((): string | null => {
     if (!campaignName.trim() || campaignName.trim().length < 2) {
       return 'Enter a campaign name (at least 2 characters).';
     }
     if (!title.trim()) return 'Enter a notification title.';
     if (!body.trim()) return 'Enter a notification message body.';
-    if (targetMode !== 'ALL_GAMES' && selectedGameIds.length === 0) {
+
+    if (notificationType === 'IMAGE' || notificationType === 'IMAGE_URL') {
+      if (!imageUrlTrimmed) {
+        return 'Enter a Promotional Image URL for this notification type.';
+      }
+      if (!isSafePublicHttpsUrl(imageUrlTrimmed)) {
+        return 'Promotional Image URL must be a valid public HTTPS link.';
+      }
+    }
+
+    if (notificationType === 'IMAGE_URL') {
+      if (!clickUrlTrimmed) {
+        return 'Enter a Click URL or in-game link for Image + Clickable URL notifications.';
+      }
+      if (!isSafeClickUrl(clickUrlTrimmed)) {
+        return 'Click destination must be a public HTTPS webpage or valid game screen link.';
+      }
+    }
+
+    if (targetMode === 'SPECIFIC_DEVICES') {
+      if (selectedInstallationIds.length === 0) {
+        return 'Select at least one active device in Specific Users targeting.';
+      }
+    } else if (targetMode !== 'ALL_GAMES' && selectedGameIds.length === 0) {
       return 'Select at least one target game.';
     }
+
     if (estimateError) return estimateError;
     return null;
-  };
+  }, [
+    campaignName,
+    title,
+    body,
+    notificationType,
+    imageUrlTrimmed,
+    clickUrlTrimmed,
+    targetMode,
+    selectedInstallationIds.length,
+    selectedGameIds.length,
+    estimateError,
+  ]);
 
   const createDraftCampaign = async (): Promise<{ id: string; name: string }> => {
+    const includeImage = notificationType === 'IMAGE' || notificationType === 'IMAGE_URL';
+    const includeClick = notificationType === 'IMAGE_URL';
     return apiFetch<{ id: string; name: string }>('/campaigns', {
       method: 'POST',
       body: {
         name: campaignName.trim(),
         templateId: selectedTemplateId || undefined,
+        notificationType,
         title: title.trim(),
         body: body.trim(),
-        imageUrl: imageUrl.trim() || undefined,
+        imageUrl: includeImage ? imageUrlTrimmed : undefined,
         category,
-        deepLink: deepLink.trim() || undefined,
+        clickUrl: includeClick ? clickUrlTrimmed : undefined,
+        deepLink: includeClick ? clickUrlTrimmed : undefined,
         customData: buildCustomDataObject(),
         language,
         priority,
         targetMode,
-        gameIds: targetMode === 'ALL_GAMES' ? undefined : selectedGameIds,
+        gameIds:
+          targetMode === 'ALL_GAMES' || targetMode === 'SPECIFIC_DEVICES'
+            ? undefined
+            : selectedGameIds,
+        targetInstallationIds:
+          targetMode === 'SPECIFIC_DEVICES' ? selectedInstallationIds : undefined,
         topicName: computedTopicName,
         segmentFilter: computedSegmentFilter,
       },
@@ -282,7 +465,7 @@ function SendComposerContent() {
   const handleSaveDraft = async () => {
     const errMsg = validateComposer();
     if (errMsg) {
-      pushToast({ type: 'error', title: 'Missing fields', message: errMsg });
+      pushToast({ type: 'error', title: 'Missing or invalid fields', message: errMsg });
       return;
     }
     setSubmitting(true);
@@ -378,18 +561,22 @@ function SendComposerContent() {
     setLoadingTestDevices(true);
     try {
       const qs = new URLSearchParams({ limit: '25', status: 'ACTIVE', tokenStatus: 'VALID' });
-      if (targetMode !== 'ALL_GAMES' && selectedGameIds.length === 1) {
+      if (targetMode !== 'ALL_GAMES' && targetMode !== 'SPECIFIC_DEVICES' && selectedGameIds.length === 1) {
         qs.set('gameId', selectedGameIds[0]);
       }
       const res = await apiFetch<{ items: InstallationItem[] }>(`/installations?${qs.toString()}`);
       setTestDevices(res.items);
-      if (res.items.length > 0) setSelectedTestDeviceId(res.items[0].id);
+      if (targetMode === 'SPECIFIC_DEVICES' && selectedInstallationIds.length > 0) {
+        setSelectedTestDeviceId(selectedInstallationIds[0]);
+      } else if (res.items.length > 0) {
+        setSelectedTestDeviceId(res.items[0].id);
+      }
     } catch {
       setTestDevices([]);
     } finally {
       setLoadingTestDevices(false);
     }
-  }, [targetMode, selectedGameIds, campaignName, title, body, estimateError, pushToast]);
+  }, [validateComposer, targetMode, selectedGameIds, selectedInstallationIds, pushToast]);
 
   const handleSendTest = async () => {
     if (!selectedTestDeviceId) return;
@@ -414,7 +601,7 @@ function SendComposerContent() {
         pushToast({
           type: 'error',
           title: 'Test send rejected',
-          message: res.errorMessage || 'Firebase rejected the test device token.',
+          message: res.errorMessage || 'Firebase rejected the test device.',
         });
       }
     } catch (err) {
@@ -434,16 +621,38 @@ function SendComposerContent() {
     );
   };
 
+  const toggleInstallationSelection = (installationId: string) => {
+    setSelectedInstallationIds((prev) =>
+      prev.includes(installationId)
+        ? prev.filter((id) => id !== installationId)
+        : prev.length < 500
+          ? [...prev, installationId]
+          : prev,
+    );
+  };
+
   const previewGameName =
     targetMode === 'ALL_GAMES'
       ? `All Eligible Games (${eligibleGames.length})`
-      : activeSingleGame?.name || 'Selected Game';
+      : targetMode === 'SPECIFIC_DEVICES'
+        ? selectedInstallationIds.length === 1
+          ? specificDevices.find((d) => d.id === selectedInstallationIds[0])?.game.name ||
+            'Selected Device'
+          : `Specific Players (${selectedInstallationIds.length})`
+        : activeSingleGame?.name || 'Selected Game';
+
+  const activeTypeMeta =
+    NOTIFICATION_TYPE_OPTIONS.find((opt) => opt.key === notificationType) ||
+    NOTIFICATION_TYPE_OPTIONS[0];
+
+  const showImageField = notificationType === 'IMAGE' || notificationType === 'IMAGE_URL';
+  const showClickUrlField = notificationType === 'IMAGE_URL';
 
   return (
     <div>
       <PageHeader
         title="Send Notification"
-        subtitle="Target one game, selected titles, or all eligible games with live audience estimation and Android preview."
+        subtitle="Send Normal Text, Image, or Image + Clickable URL notifications to one game, multiple games, specific users, or all eligible games."
         breadcrumbs={[{ label: 'Overview', href: '/overview' }, { label: 'Send Notification' }]}
       />
 
@@ -462,12 +671,13 @@ function SendComposerContent() {
               <span className="text-xs text-[#64748B]">Strict per-game isolation</span>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
               {(
                 [
                   { key: 'SINGLE_GAME', label: 'One Game' },
                   { key: 'SELECTED_GAMES', label: 'Multiple Games' },
                   { key: 'ALL_GAMES', label: 'All Games' },
+                  { key: 'SPECIFIC_DEVICES', label: 'Specific Users' },
                   { key: 'TOPIC', label: 'Game Topic' },
                   { key: 'SEGMENT', label: 'Segment' },
                 ] as const
@@ -485,7 +695,7 @@ function SendComposerContent() {
                       setSelectedGameIds([eligibleGames[0].id]);
                     }
                   }}
-                  className={`rounded-lg border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                  className={`rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
                     targetMode === mode.key
                       ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8]'
                       : 'border-[#E4E8F0] bg-white text-[#475569] hover:bg-[#F8FAFC]'
@@ -591,6 +801,107 @@ function SendComposerContent() {
                 </div>
               )}
 
+              {targetMode === 'SPECIFIC_DEVICES' && (
+                <div className="rounded-xl border border-[#E4E8F0] bg-[#FAFBFD] p-3.5">
+                  <div className="mb-3 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                    <span className="text-xs font-semibold text-[#334155]">
+                      Select Specific Registered Devices ({selectedInstallationIds.length} selected)
+                    </span>
+                    <div className="flex items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedInstallationIds((prev) =>
+                            Array.from(
+                              new Set([...prev, ...filteredSpecificDevices.map((d) => d.id)]),
+                            ).slice(0, 500),
+                          )
+                        }
+                        className="text-xs font-medium text-[#1D4ED8] hover:underline cursor-pointer"
+                      >
+                        Select Visible
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedInstallationIds([])}
+                        className="text-xs font-medium text-[#64748B] hover:underline cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="mb-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#94A3B8]" />
+                      <input
+                        value={specificDeviceSearch}
+                        onChange={(e) => setSpecificDeviceSearch(e.target.value)}
+                        placeholder="Search by device model, game, or version..."
+                        className="h-8 w-full rounded-lg border border-[#CBD5E1] bg-white pr-2.5 pl-8 text-xs"
+                      />
+                    </div>
+                    <select
+                      aria-label="Filter devices by game"
+                      value={specificGameFilter}
+                      onChange={(e) => setSpecificGameFilter(e.target.value)}
+                      className="h-8 rounded-lg border border-[#CBD5E1] bg-white px-2.5 text-xs"
+                    >
+                      <option value="">All Targeting-Enabled Games</option>
+                      {eligibleGames.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.name} ({formatNumber(g.activeTokens ?? g.activeTokenCount ?? 0)} active)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {loadingSpecificDevices ? (
+                    <p className="py-5 text-center text-xs text-[#64748B]">
+                      Loading active registered player devices...
+                    </p>
+                  ) : filteredSpecificDevices.length === 0 ? (
+                    <p className="py-5 text-center text-xs text-[#64748B]">
+                      No active devices match this filter yet.
+                    </p>
+                  ) : (
+                    <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+                      {filteredSpecificDevices.map((d) => {
+                        const checked = selectedInstallationIds.includes(d.id);
+                        return (
+                          <label
+                            key={d.id}
+                            className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs transition-colors ${
+                              checked
+                                ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#0F172A]'
+                                : 'border-[#E4E8F0] bg-white text-[#475569] hover:bg-[#F8FAFC]'
+                            }`}
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleInstallationSelection(d.id)}
+                                className="h-3.5 w-3.5 shrink-0 accent-[#1D4ED8]"
+                              />
+                              <div className="min-w-0">
+                                <p className="truncate font-semibold text-[#0F172A]">
+                                  {d.game.name} · {d.deviceModel || 'Android Device'}
+                                </p>
+                                <p className="truncate font-mono text-[11px] text-[#64748B]">
+                                  {d.fcmTokenMasked} · v{d.appVersion}
+                                </p>
+                              </div>
+                            </div>
+                            <StatusBadge status={d.permissionStatus} />
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {targetMode === 'SEGMENT' && (
                 <div className="mt-4 grid grid-cols-1 gap-3 rounded-xl border border-[#E4E8F0] bg-[#FAFBFD] p-3.5 sm:grid-cols-3">
                   <div>
@@ -598,7 +909,7 @@ function SendComposerContent() {
                     <input
                       value={segAppVersion}
                       onChange={(e) => setSegAppVersion(e.target.value)}
-                      placeholder="e.g. 1.1.1"
+                      placeholder="e.g. 2.2.5"
                       className="h-8 w-full rounded-lg border border-[#CBD5E1] bg-white px-2.5 text-xs"
                     />
                   </div>
@@ -708,7 +1019,7 @@ function SendComposerContent() {
                 <option value="">Write custom copy (no template)</option>
                 {templates.map((t) => (
                   <option key={t.id} value={t.id}>
-                    [{languageLabel(t.language)}] {t.name}
+                    [{languageLabel(t.language)} · {humanStatusLabel(inferTemplateNotificationType(t))}] {t.name}
                   </option>
                 ))}
               </select>
@@ -740,13 +1051,73 @@ function SendComposerContent() {
             )}
           </Card>
 
-          {/* 3. Message Content */}
+          {/* 3. Notification Content */}
           <Card>
-            <div className="mb-4 flex items-center gap-2">
-              <Bell className="h-4 w-4 text-[#1D4ED8]" />
-              <h2 className="font-display text-base font-bold text-[#0F172A]">
-                3. Notification Content
-              </h2>
+            <div className="mb-4 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Bell className="h-4 w-4 text-[#1D4ED8]" />
+                <h2 className="font-display text-base font-bold text-[#0F172A]">
+                  3. Notification Content
+                </h2>
+              </div>
+              <span className="rounded-full bg-[#EFF6FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#1D4ED8]">
+                {activeTypeMeta.label}
+              </span>
+            </div>
+
+            {/* Notification Type Selector */}
+            <div className="mb-5">
+              <label className="mb-2 block text-xs font-semibold text-[#334155]">
+                Notification Type *
+              </label>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3" role="radiogroup" aria-label="Notification Type">
+                {NOTIFICATION_TYPE_OPTIONS.map((opt) => {
+                  const active = notificationType === opt.key;
+                  const IconComp =
+                    opt.icon === 'text'
+                      ? MessageSquareText
+                      : opt.icon === 'image'
+                        ? ImageIcon
+                        : Link2;
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => setNotificationType(opt.key)}
+                      className={`flex flex-col items-start rounded-xl border p-3.5 text-left transition-all cursor-pointer ${
+                        active
+                          ? 'border-[#1D4ED8] bg-[#EFF6FF] ring-1 ring-[#1D4ED8]'
+                          : 'border-[#E4E8F0] bg-white hover:border-[#CBD5E1] hover:bg-[#FAFBFD]'
+                      }`}
+                    >
+                      <div className="flex w-full items-center justify-between gap-2">
+                        <span
+                          className={`flex h-7 w-7 items-center justify-center rounded-lg ${
+                            active ? 'bg-[#1D4ED8] text-white' : 'bg-[#F1F5F9] text-[#475569]'
+                          }`}
+                        >
+                          <IconComp className="h-3.5 w-3.5" />
+                        </span>
+                        {active && (
+                          <CheckCircle2 className="h-4 w-4 shrink-0 text-[#1D4ED8]" />
+                        )}
+                      </div>
+                      <p
+                        className={`mt-2.5 text-xs font-bold ${
+                          active ? 'text-[#1E3A8A]' : 'text-[#0F172A]'
+                        }`}
+                      >
+                        {opt.label}
+                      </p>
+                      <p className="mt-1 text-[11px] leading-relaxed text-[#64748B]">
+                        {opt.description}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <div className="space-y-4">
@@ -758,7 +1129,7 @@ function SendComposerContent() {
                   value={campaignName}
                   onChange={(e) => setCampaignName(e.target.value)}
                   maxLength={140}
-                  placeholder="e.g. Weekend Bonus Drop - Block Grid Zen"
+                  placeholder="e.g. Weekend Bonus Drop - InkClash"
                   className="h-9 w-full rounded-lg border border-[#CBD5E1] px-3 text-sm"
                 />
               </div>
@@ -804,30 +1175,77 @@ function SendComposerContent() {
                 />
               </div>
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#334155]">
-                    Image URL (optional public HTTPS)
-                  </label>
-                  <input
-                    value={imageUrl}
-                    onChange={(e) => setImageUrl(e.target.value)}
-                    placeholder="https://cdn.emperorsmartsolutions.com/banner.jpg"
-                    className="h-9 w-full rounded-lg border border-[#CBD5E1] px-3 text-sm"
-                  />
+              {/* Dynamic Image URL & Click Destination Fields */}
+              {showImageField && (
+                <div className="space-y-4 rounded-xl border border-[#DBEAFE] bg-[#F8FAFC] p-4">
+                  <div>
+                    <div className="mb-1 flex items-center justify-between">
+                      <label className="text-xs font-semibold text-[#0F172A]">
+                        Promotional Image URL *
+                      </label>
+                      {imageUrlTrimmed && (
+                        <span
+                          className={`text-[11px] font-medium ${
+                            imageUrlIsValidHttps ? 'text-[#15803D]' : 'text-[#B91C1C]'
+                          }`}
+                        >
+                          {imageUrlIsValidHttps ? 'Valid HTTPS link' : 'Must be a public HTTPS URL'}
+                        </span>
+                      )}
+                    </div>
+                    <input
+                      type="url"
+                      value={imageUrl}
+                      onChange={(e) => setImageUrl(e.target.value)}
+                      placeholder="https://cdn.emperorsmartsolutions.com/banners/weekend-offer.jpg"
+                      className={`h-9 w-full rounded-lg border bg-white px-3 text-sm ${
+                        imageUrlTrimmed && !imageUrlIsValidHttps
+                          ? 'border-[#DC2626]'
+                          : 'border-[#CBD5E1]'
+                      }`}
+                    />
+                    <p className="mt-1 text-[11px] text-[#64748B]">
+                      Recommended: landscape 2:1 JPG or PNG (1024 × 512 px, under 1 MB) hosted on a public HTTPS link.
+                    </p>
+                  </div>
+
+                  {showClickUrlField && (
+                    <div>
+                      <div className="mb-1 flex items-center justify-between">
+                        <label className="text-xs font-semibold text-[#0F172A]">
+                          Click URL or In-Game Destination *
+                        </label>
+                        {clickUrlTrimmed && (
+                          <span
+                            className={`text-[11px] font-medium ${
+                              clickUrlIsValid ? 'text-[#15803D]' : 'text-[#B91C1C]'
+                            }`}
+                          >
+                            {clickUrlIsValid
+                              ? clickUrlIsWebpage
+                                ? 'Opens webpage in browser'
+                                : 'Opens in-game screen'
+                              : 'Enter a valid HTTPS URL or app link'}
+                          </span>
+                        )}
+                      </div>
+                      <input
+                        value={clickUrl}
+                        onChange={(e) => setClickUrl(e.target.value)}
+                        placeholder="https://emperorsmartsolutions.com/offer  or  essgame://rewards"
+                        className={`h-9 w-full rounded-lg border bg-white px-3 font-mono text-sm ${
+                          clickUrlTrimmed && !clickUrlIsValid
+                            ? 'border-[#DC2626]'
+                            : 'border-[#CBD5E1]'
+                        }`}
+                      />
+                      <p className="mt-1 text-[11px] text-[#64748B]">
+                        Players who tap the notification will be taken straight to this webpage or in-game screen.
+                      </p>
+                    </div>
+                  )}
                 </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#334155]">
-                    Deep Link (optional)
-                  </label>
-                  <input
-                    value={deepLink}
-                    onChange={(e) => setDeepLink(e.target.value)}
-                    placeholder="essgame://rewards"
-                    className="h-9 w-full rounded-lg border border-[#CBD5E1] px-3 font-mono text-sm"
-                  />
-                </div>
-              </div>
+              )}
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div>
@@ -1001,13 +1419,18 @@ function SendComposerContent() {
         {/* RIGHT PANE (38% / 4 cols): Sticky Live Android Preview & Submit Controls */}
         <div className="space-y-4 xl:sticky xl:top-24 xl:col-span-4">
           <Card>
-            <div className="mb-4 flex items-center justify-between">
+            <div className="mb-4 flex items-center justify-between gap-2">
               <h2 className="font-display text-sm font-bold text-[#0F172A]">
                 Live Android Preview
               </h2>
-              <span className="rounded-full bg-[#F1F5F9] px-2 py-0.5 text-[11px] font-medium text-[#475569]">
-                {languageLabel(language)}
-              </span>
+              <div className="flex items-center gap-1.5">
+                <span className="rounded-full bg-[#EFF6FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D4ED8]">
+                  {activeTypeMeta.shortLabel}
+                </span>
+                <span className="rounded-full bg-[#F1F5F9] px-2 py-0.5 text-[11px] font-medium text-[#475569]">
+                  {languageLabel(language)}
+                </span>
+              </div>
             </div>
 
             {/* Simulated Android Notification Shade */}
@@ -1036,17 +1459,66 @@ function SendComposerContent() {
                 <p className="mt-1 text-xs leading-relaxed text-[#475569]">
                   {body.trim() || 'Write your player message to preview how it wraps on Android lock screens.'}
                 </p>
-                {imageUrl.trim() && (
-                  <div className="mt-2.5 flex items-center gap-2 rounded-lg border border-[#E4E8F0] bg-[#F8FAFC] px-2.5 py-2 text-[11px] text-[#475569]">
-                    <ImageIcon className="h-3.5 w-3.5 shrink-0 text-[#1D4ED8]" />
-                    <span className="truncate font-mono">{imageUrl.trim()}</span>
+
+                {/* Expanded Promotional Image Preview */}
+                {showImageField && (
+                  <div className="mt-2.5 overflow-hidden rounded-lg border border-[#E4E8F0] bg-[#F8FAFC]">
+                    {!imageUrlTrimmed ? (
+                      <div className="flex flex-col items-center justify-center gap-1 px-3 py-6 text-center text-[11px] text-[#64748B]">
+                        <ImageIcon className="h-5 w-5 text-[#94A3B8]" />
+                        <span>Promotional banner image preview</span>
+                      </div>
+                    ) : !imageUrlIsValidHttps ? (
+                      <div className="flex items-center gap-2 bg-[#FEF2F2] px-3 py-2.5 text-[11px] text-[#B91C1C]">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                        <span>Enter a valid public HTTPS image URL to preview.</span>
+                      </div>
+                    ) : imagePreviewStatus === 'error' ? (
+                      <div className="flex items-center gap-2 bg-[#FFFBEB] px-3 py-2.5 text-[11px] text-[#92400E]">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                        <span>Could not load image preview. Confirm the URL points directly to an image.</span>
+                      </div>
+                    ) : (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        src={imageUrlTrimmed}
+                        alt="Expanded notification banner preview"
+                        referrerPolicy="no-referrer"
+                        onLoad={() => setImagePreviewStatus('loaded')}
+                        onError={() => setImagePreviewStatus('error')}
+                        className="aspect-[2/1] w-full object-cover"
+                      />
+                    )}
+                  </div>
+                )}
+
+                {/* Clickable URL / Deep Link Indicator */}
+                {showClickUrlField && (
+                  <div className="mt-2.5 flex items-center gap-1.5 rounded-lg border border-[#DBEAFE] bg-[#EFF6FF] px-2.5 py-1.5 text-[11px] text-[#1D4ED8]">
+                    {clickUrlIsWebpage ? (
+                      <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                    ) : (
+                      <Layers className="h-3.5 w-3.5 shrink-0" />
+                    )}
+                    <span className="truncate font-medium">
+                      {clickUrlTrimmed
+                        ? `${clickUrlIsWebpage ? 'Opens webpage:' : 'Opens screen:'} ${clickUrlTrimmed}`
+                        : 'Tap destination URL appears here'}
+                    </span>
                   </div>
                 )}
               </div>
             </div>
 
+            <p className="mt-2.5 text-[11px] text-[#64748B]">
+              {notificationType === 'TEXT' && 'On tap: opens the game directly.'}
+              {notificationType === 'IMAGE' && 'On tap: displays expanded banner and opens the game.'}
+              {notificationType === 'IMAGE_URL' &&
+                'On tap: displays expanded banner and redirects to the click destination.'}
+            </p>
+
             {/* Action Buttons */}
-            <div className="mt-5 space-y-2.5">
+            <div className="mt-4 space-y-2.5">
               {deliveryTiming === 'now' ? (
                 <Button
                   className="h-10 w-full"
@@ -1080,13 +1552,6 @@ function SendComposerContent() {
                 </Button>
               </div>
             </div>
-
-            {deepLink.trim() && (
-              <div className="mt-4 flex items-center gap-2 rounded-lg bg-[#F8FAFC] px-3 py-2 text-xs text-[#475569]">
-                <Layers className="h-3.5 w-3.5 shrink-0 text-[#64748B]" />
-                <span className="truncate font-mono">{deepLink.trim()}</span>
-              </div>
-            )}
           </Card>
         </div>
       </div>
@@ -1103,8 +1568,8 @@ function SendComposerContent() {
           <div className="flex items-start gap-2.5 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-3.5 text-xs text-[#92400E]">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             <span>
-              This campaign will target <strong>{estimate?.affectedGames.length ?? 0} games</strong>{' '}
-              and an estimated{' '}
+              This <strong>{activeTypeMeta.label}</strong> campaign will target{' '}
+              <strong>{estimate?.affectedGames.length ?? 0} games</strong> and an estimated{' '}
               <strong>{formatNumber(estimate?.totalEstimatedInstallations ?? 0)} installations</strong>.
             </span>
           </div>

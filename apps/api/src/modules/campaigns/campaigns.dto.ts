@@ -15,7 +15,12 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
-import { CampaignPriority, CampaignTargetMode, PermissionStatus } from '@prisma/client';
+import {
+  CampaignPriority,
+  CampaignTargetMode,
+  NotificationType,
+  PermissionStatus,
+} from '@prisma/client';
 
 export class SegmentFilterDto {
   @IsOptional()
@@ -61,6 +66,12 @@ export class EstimateTargetDto {
   gameIds?: string[];
 
   @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(500)
+  @IsUUID('4', { each: true })
+  targetInstallationIds?: string[];
+
+  @IsOptional()
   @IsString()
   @MaxLength(128)
   topicName?: string;
@@ -80,6 +91,10 @@ export class CreateCampaignDto {
   @IsOptional()
   @IsUUID('4')
   templateId?: string;
+
+  @IsOptional()
+  @IsEnum(NotificationType)
+  notificationType?: NotificationType;
 
   @IsString()
   @MinLength(1)
@@ -111,6 +126,11 @@ export class CreateCampaignDto {
   deepLink?: string;
 
   @IsOptional()
+  @IsString()
+  @MaxLength(512)
+  clickUrl?: string;
+
+  @IsOptional()
   @IsObject()
   customData?: Record<string, string>;
 
@@ -131,6 +151,12 @@ export class CreateCampaignDto {
   @ArrayMaxSize(100)
   @IsUUID('4', { each: true })
   gameIds?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(500)
+  @IsUUID('4', { each: true })
+  targetInstallationIds?: string[];
 
   @IsOptional()
   @IsString()
@@ -155,6 +181,10 @@ export class UpdateCampaignDto {
   @MinLength(2)
   @MaxLength(140)
   name?: string;
+
+  @IsOptional()
+  @IsEnum(NotificationType)
+  notificationType?: NotificationType;
 
   @IsOptional()
   @IsString()
@@ -188,6 +218,11 @@ export class UpdateCampaignDto {
   deepLink?: string | null;
 
   @IsOptional()
+  @IsString()
+  @MaxLength(512)
+  clickUrl?: string | null;
+
+  @IsOptional()
   @IsObject()
   customData?: Record<string, string>;
 
@@ -209,6 +244,12 @@ export class UpdateCampaignDto {
   @ArrayMaxSize(100)
   @IsUUID('4', { each: true })
   gameIds?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(500)
+  @IsUUID('4', { each: true })
+  targetInstallationIds?: string[];
 
   @IsOptional()
   @IsString()

@@ -11,6 +11,9 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
@@ -23,11 +26,18 @@ import com.unity3d.player.UnityPlayer;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.lang.reflect.Method;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -56,8 +66,13 @@ public final class ESSAndroidNotificationBridge {
     private static final String META_DEFAULT_CHANNEL = "com.google.firebase.messaging.default_notification_channel_id";
     private static final String EXTRA_OPENED_FROM_TAP = "ess_opened_from_tap";
     private static final int REQUEST_CODE_POST_NOTIFICATIONS = 40388;
+    private static final int IMAGE_CONNECT_TIMEOUT_MS = 5000;
+    private static final int IMAGE_READ_TIMEOUT_MS = 5000;
+    private static final int IMAGE_MAX_BYTES = 4 * 1024 * 1024;
+    private static final int IMAGE_MAX_DIMENSION = 1024;
 
     private static final AtomicInteger NOTIFICATION_ID_SEQ = new AtomicInteger(1000);
+    private static final ExecutorService IMAGE_EXECUTOR = Executors.newFixedThreadPool(2);
 
     private static volatile boolean sInitialized = false;
     private static volatile boolean sAppCheckInstalled = false;
@@ -653,23 +668,172 @@ public final class ESSAndroidNotificationBridge {
         PendingIntent contentIntent = PendingIntent.getActivity(ctx, notificationId, launchIntent, flags);
 
         int iconResId = ctx.getApplicationInfo().icon;
-        Notification.Builder builder = (Build.VERSION.SDK_INT >= 26)
-                ? new Notification.Builder(ctx, channelId)
-                : new Notification.Builder(ctx);
+        final Context appCtx = ctx.getApplicationContext();
+        final String safeTitle = title != null ? title : "";
+        final String safeBody = body != null ? body : "";
+        final String imageUrl = firstNonEmpty(data, "imageUrl", "image_url", "gcm.notification.image");
 
-        builder.setSmallIcon(iconResId)
-                .setContentTitle(title != null ? title : "")
-                .setContentText(body != null ? body : "")
-                .setAutoCancel(true)
-                .setContentIntent(contentIntent);
-
-        if (body != null && body.length() > 40) {
-            builder.setStyle(new Notification.BigTextStyle().bigText(body));
+        if (imageUrl != null && isSafePublicHttpsUrl(imageUrl)) {
+            IMAGE_EXECUTOR.execute(new Runnable() {
+                @Override
+                public void run() {
+                    Bitmap bitmap = downloadSafeNotificationBitmap(imageUrl);
+                    postSystemNotification(appCtx, channelId, iconResId, notificationId, safeTitle, safeBody, contentIntent, bitmap);
+                }
+            });
+        } else {
+            postSystemNotification(appCtx, channelId, iconResId, notificationId, safeTitle, safeBody, contentIntent, null);
         }
+    }
 
-        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm != null) {
-            nm.notify(notificationId, builder.build());
+    private static void postSystemNotification(
+            Context ctx,
+            String channelId,
+            int iconResId,
+            int notificationId,
+            String title,
+            String body,
+            PendingIntent contentIntent,
+            Bitmap bigPicture) {
+        try {
+            Notification.Builder builder = (Build.VERSION.SDK_INT >= 26)
+                    ? new Notification.Builder(ctx, channelId)
+                    : new Notification.Builder(ctx);
+
+            builder.setSmallIcon(iconResId)
+                    .setContentTitle(title)
+                    .setContentText(body)
+                    .setAutoCancel(true)
+                    .setContentIntent(contentIntent);
+
+            if (bigPicture != null) {
+                builder.setLargeIcon(bigPicture);
+                Notification.BigPictureStyle style = new Notification.BigPictureStyle()
+                        .bigPicture(bigPicture)
+                        .setBigContentTitle(title)
+                        .setSummaryText(body);
+                if (Build.VERSION.SDK_INT >= 23) {
+                    style.bigLargeIcon((android.graphics.drawable.Icon) null);
+                }
+                builder.setStyle(style);
+            } else if (body != null && body.length() > 40) {
+                builder.setStyle(new Notification.BigTextStyle().bigText(body));
+            }
+
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) {
+                nm.notify(notificationId, builder.build());
+            }
+        } catch (Throwable t) {
+            logWarn("Failed to post system notification: " + t.getMessage());
+        }
+    }
+
+    static boolean isSafePublicHttpsUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.trim().isEmpty() || rawUrl.length() > 512) {
+            return false;
+        }
+        try {
+            Uri uri = Uri.parse(rawUrl.trim());
+            if (uri == null || !"https".equalsIgnoreCase(uri.getScheme())) {
+                return false;
+            }
+            String host = uri.getHost();
+            if (host == null || host.trim().isEmpty()) {
+                return false;
+            }
+            String lower = host.trim().toLowerCase(Locale.US);
+            if ("localhost".equals(lower)
+                    || "127.0.0.1".equals(lower)
+                    || "::1".equals(lower)
+                    || "0.0.0.0".equals(lower)
+                    || lower.endsWith(".local")
+                    || lower.endsWith(".internal")
+                    || lower.startsWith("10.")
+                    || lower.startsWith("192.168.")
+                    || lower.startsWith("169.254.")
+                    || lower.matches("^172\\.(1[6-9]|2\\d|3[0-1])\\..*")) {
+                return false;
+            }
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static Bitmap downloadSafeNotificationBitmap(String imageUrl) {
+        HttpURLConnection conn = null;
+        InputStream in = null;
+        try {
+            URL url = new URL(imageUrl);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setConnectTimeout(IMAGE_CONNECT_TIMEOUT_MS);
+            conn.setReadTimeout(IMAGE_READ_TIMEOUT_MS);
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestMethod("GET");
+            conn.setRequestProperty("Accept", "image/*");
+
+            int status = conn.getResponseCode();
+            if (status >= 300 && status < 400) {
+                String location = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (location != null && isSafePublicHttpsUrl(location)) {
+                    conn = (HttpURLConnection) new URL(location).openConnection();
+                    conn.setConnectTimeout(IMAGE_CONNECT_TIMEOUT_MS);
+                    conn.setReadTimeout(IMAGE_READ_TIMEOUT_MS);
+                    conn.setInstanceFollowRedirects(false);
+                    status = conn.getResponseCode();
+                } else {
+                    return null;
+                }
+            }
+
+            if (status < 200 || status >= 300) {
+                return null;
+            }
+
+            in = conn.getInputStream();
+            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+            byte[] chunk = new byte[8192];
+            int total = 0;
+            int read;
+            while ((read = in.read(chunk)) != -1) {
+                total += read;
+                if (total > IMAGE_MAX_BYTES) {
+                    logWarn("Notification image exceeded 4 MB cap; falling back to text-only alert.");
+                    return null;
+                }
+                buffer.write(chunk, 0, read);
+            }
+
+            byte[] bytes = buffer.toByteArray();
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                return null;
+            }
+
+            int sampleSize = 1;
+            while ((bounds.outWidth / sampleSize) > IMAGE_MAX_DIMENSION
+                    || (bounds.outHeight / sampleSize) > IMAGE_MAX_DIMENSION) {
+                sampleSize *= 2;
+            }
+
+            BitmapFactory.Options decodeOpts = new BitmapFactory.Options();
+            decodeOpts.inSampleSize = sampleSize;
+            return BitmapFactory.decodeByteArray(bytes, 0, bytes.length, decodeOpts);
+        } catch (Throwable t) {
+            logWarn("Notification image download failed gracefully (falling back to text): " + t.getMessage());
+            return null;
+        } finally {
+            try {
+                if (in != null) in.close();
+            } catch (Throwable ignored) {
+            }
+            if (conn != null) {
+                conn.disconnect();
+            }
         }
     }
 

@@ -1,4 +1,5 @@
 import {
+  IsEnum,
   IsObject,
   IsOptional,
   IsString,
@@ -6,6 +7,7 @@ import {
   MaxLength,
   MinLength,
 } from 'class-validator';
+import { NotificationType } from '@prisma/client';
 
 export class CreateTemplateDto {
   @IsOptional()
@@ -21,6 +23,10 @@ export class CreateTemplateDto {
   @IsString()
   @MaxLength(12)
   language?: string;
+
+  @IsOptional()
+  @IsEnum(NotificationType)
+  notificationType?: NotificationType;
 
   @IsString()
   @MinLength(1)
@@ -41,6 +47,11 @@ export class CreateTemplateDto {
   @IsString()
   @MaxLength(512)
   deepLink?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(512)
+  clickUrl?: string | null;
 
   @IsOptional()
   @IsObject()
@@ -64,6 +75,10 @@ export class UpdateTemplateDto {
   language?: string;
 
   @IsOptional()
+  @IsEnum(NotificationType)
+  notificationType?: NotificationType;
+
+  @IsOptional()
   @IsString()
   @MinLength(1)
   @MaxLength(120)
@@ -84,6 +99,11 @@ export class UpdateTemplateDto {
   @IsString()
   @MaxLength(512)
   deepLink?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(512)
+  clickUrl?: string | null;
 
   @IsOptional()
   @IsObject()

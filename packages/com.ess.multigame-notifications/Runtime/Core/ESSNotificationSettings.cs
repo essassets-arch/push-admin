@@ -79,9 +79,12 @@ namespace ESS.MultiGameNotifications.Core
         public string DefaultChannelName = "Game Alerts & Rewards";
         public string DefaultChannelDescription = "Tournament starts, daily rewards, and special game announcements.";
 
-        [Header("Deep-Link Security Allowlist")]
-        [Tooltip("Allowed custom URI schemes for push notification deep links (e.g. essgame, blockgrid). OAuth schemes like carromclash://oauth are never hijacked.")]
+        [Header("Deep-Link & Click URL Security Allowlist")]
+        [Tooltip("Allowed custom URI schemes for push notification deep links (e.g. essgame, blockgrid, https). OAuth schemes like carromclash://oauth are never hijacked.")]
         public string[] AllowedDeepLinkSchemes = new[] { "essgame", "https" };
+
+        [Tooltip("When enabled, tapping an Image + Clickable URL notification carrying a validated public https:// webpage opens it automatically in the device browser.")]
+        public bool AutoOpenHttpsClickUrls = true;
 
         [Tooltip("Optional prefixes reserved for authentication/OAuth callbacks that push routing must never consume.")]
         public string[] ReservedNonPushDeepLinkPrefixes = new[] { "carromclash://oauth" };

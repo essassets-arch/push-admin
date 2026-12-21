@@ -349,11 +349,13 @@ export class DeliveryService implements OnModuleInit, OnModuleDestroy {
   private buildPayload(
     campaign: {
       id: string;
+      notificationType: 'TEXT' | 'IMAGE' | 'IMAGE_URL';
       title: string;
       body: string;
       imageUrl: string | null;
       category: string;
       deepLink: string | null;
+      clickUrl: string | null;
       customDataJson: Prisma.JsonValue;
       priority: 'NORMAL' | 'HIGH';
     },
@@ -371,24 +373,42 @@ export class DeliveryService implements OnModuleInit, OnModuleDestroy {
         }
       }
     }
+    const effectiveType = campaign.notificationType || 'TEXT';
+    const effectiveImageUrl = effectiveType === 'TEXT' ? null : campaign.imageUrl || null;
+    const effectiveClickUrl =
+      effectiveType === 'IMAGE_URL'
+        ? campaign.clickUrl || campaign.deepLink || null
+        : effectiveType === 'TEXT'
+          ? campaign.deepLink || null
+          : null;
+
     data.campaign_id = campaign.id;
     data.campaignId = campaign.id;
     data.game_id = game.id;
     data.gameId = game.id;
     data.game_slug = game.slug;
     data.category = campaign.category;
-    data.notificationType = campaign.category;
+    data.notificationType = effectiveType;
+    data.notification_type = effectiveType;
     data.payload_version = '1';
     data.schemaVersion = '1';
-    if (campaign.deepLink) {
-      data.deep_link = campaign.deepLink;
-      data.deepLink = campaign.deepLink;
+    if (effectiveImageUrl) {
+      data.image_url = effectiveImageUrl;
+      data.imageUrl = effectiveImageUrl;
+    }
+    if (effectiveClickUrl) {
+      data.click_url = effectiveClickUrl;
+      data.clickUrl = effectiveClickUrl;
+      data.deep_link = effectiveClickUrl;
+      data.deepLink = effectiveClickUrl;
     }
 
     return {
+      notificationType: effectiveType,
       title: campaign.title,
       body: campaign.body,
-      imageUrl: campaign.imageUrl,
+      imageUrl: effectiveImageUrl,
+      clickUrl: effectiveClickUrl,
       channelId: game.defaultChannelId,
       priority: campaign.priority,
       data,
@@ -516,6 +536,13 @@ export class DeliveryService implements OnModuleInit, OnModuleDestroy {
           typeof campaign.segmentFilterJson === 'object'
             ? (campaign.segmentFilterJson as SegmentFilterInput)
             : null;
+        const onlyInstallationIds =
+          campaign.targetMode === CampaignTargetMode.SPECIFIC_DEVICES &&
+          Array.isArray(campaign.targetInstallationIdsJson)
+            ? (campaign.targetInstallationIdsJson as unknown[]).filter(
+                (v): v is string => typeof v === 'string' && v.trim().length > 0,
+              )
+            : null;
 
         for (const target of campaign.targets) {
           if (await this.isCampaignCancelled(campaign.id)) break;
@@ -536,6 +563,7 @@ export class DeliveryService implements OnModuleInit, OnModuleDestroy {
             primaryLink.firebaseAndroidAppId,
             segmentFilter,
             FCM_MULTICAST_BATCH_SIZE,
+            onlyInstallationIds,
           )) {
             if (await this.isCampaignCancelled(campaign.id)) break;
 

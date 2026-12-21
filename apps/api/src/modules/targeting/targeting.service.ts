@@ -15,6 +15,7 @@ export interface SegmentFilterInput {
 export interface TargetResolutionInput {
   targetMode: CampaignTargetMode;
   gameIds?: string[];
+  targetInstallationIds?: string[];
   topicName?: string;
   segmentFilter?: SegmentFilterInput | null;
 }
@@ -44,6 +45,7 @@ export class TargetingService {
     gameId: string,
     firebaseAndroidAppId: string,
     segment?: SegmentFilterInput | null,
+    onlyInstallationIds?: string[] | null,
   ): Prisma.DeviceInstallationWhereInput {
     const where: Prisma.DeviceInstallationWhereInput = {
       gameId,
@@ -52,6 +54,10 @@ export class TargetingService {
       status: 'ACTIVE',
       tokenStatus: 'VALID',
     };
+
+    if (onlyInstallationIds && onlyInstallationIds.length > 0) {
+      where.id = { in: onlyInstallationIds };
+    }
 
     if (segment) {
       if (segment.appVersion) where.appVersion = segment.appVersion;
@@ -75,6 +81,86 @@ export class TargetingService {
    */
   async resolveAndEstimate(input: TargetResolutionInput): Promise<TargetEstimationResult> {
     const uniqueGameIds = Array.from(new Set(input.gameIds || []));
+    const uniqueInstallIds = Array.from(new Set(input.targetInstallationIds || []));
+
+    if (input.targetMode === CampaignTargetMode.SPECIFIC_DEVICES) {
+      if (uniqueInstallIds.length === 0 || uniqueInstallIds.length > 500) {
+        throw new BadRequestException({
+          code: 'TARGET_INSTALLATIONS_REQUIRED',
+          message: 'Select between 1 and 500 active registered devices for Specific Users targeting.',
+        });
+      }
+
+      const installations = await this.prisma.deviceInstallation.findMany({
+        where: {
+          id: { in: uniqueInstallIds },
+          deletedAt: null,
+          status: 'ACTIVE',
+          tokenStatus: 'VALID',
+          game: {
+            deletedAt: null,
+            targetingEnabled: true,
+            status: { not: 'ARCHIVED' },
+          },
+        },
+        include: {
+          game: {
+            include: {
+              firebaseLinks: {
+                where: { isPrimary: true },
+                include: { firebaseAndroidApp: true },
+              },
+            },
+          },
+        },
+      });
+
+      const validInstallations = installations.filter((inst) => {
+        const primaryLink = inst.game.firebaseLinks[0];
+        return (
+          Boolean(primaryLink) &&
+          primaryLink.firebaseAndroidApp.active &&
+          primaryLink.firebaseAndroidAppId === inst.firebaseAndroidAppId
+        );
+      });
+
+      if (validInstallations.length !== uniqueInstallIds.length) {
+        throw new BadRequestException({
+          code: 'TARGET_INSTALLATIONS_INELIGIBLE',
+          message:
+            'One or more selected devices are inactive, invalid, unlinked, or belong to a game with targeting disabled.',
+        });
+      }
+
+      const byGame = new Map<string, { game: (typeof validInstallations)[number]['game']; count: number }>();
+      for (const inst of validInstallations) {
+        const bucket = byGame.get(inst.gameId);
+        if (bucket) {
+          bucket.count += 1;
+        } else {
+          byGame.set(inst.gameId, { game: inst.game, count: 1 });
+        }
+      }
+
+      const affectedGames: ResolvedGameTarget[] = Array.from(byGame.values())
+        .sort((a, b) => a.game.name.localeCompare(b.game.name))
+        .map(({ game, count }) => ({
+          gameId: game.id,
+          slug: game.slug,
+          name: game.name,
+          packageId: game.packageId,
+          firebaseAndroidAppId: game.firebaseLinks[0].firebaseAndroidAppId,
+          defaultChannelId: game.defaultChannelId,
+          topicName: null,
+          estimatedInstallations: count,
+        }));
+
+      return {
+        targetMode: CampaignTargetMode.SPECIFIC_DEVICES,
+        totalEstimatedInstallations: validInstallations.length,
+        affectedGames,
+      };
+    }
 
     if (input.targetMode === CampaignTargetMode.SINGLE_GAME && uniqueGameIds.length !== 1) {
       throw new BadRequestException({
@@ -210,6 +296,7 @@ export class TargetingService {
     firebaseAndroidAppId: string,
     segmentFilter?: SegmentFilterInput | null,
     batchSize = 500,
+    onlyInstallationIds?: string[] | null,
   ): AsyncGenerator<
     Array<{
       id: string;
@@ -223,7 +310,12 @@ export class TargetingService {
     }>
   > {
     const safeBatchSize = Math.min(500, Math.max(1, batchSize));
-    const where = this.buildInstallationWhere(gameId, firebaseAndroidAppId, segmentFilter);
+    const where = this.buildInstallationWhere(
+      gameId,
+      firebaseAndroidAppId,
+      segmentFilter,
+      onlyInstallationIds,
+    );
     let cursorId: string | undefined;
 
     while (true) {

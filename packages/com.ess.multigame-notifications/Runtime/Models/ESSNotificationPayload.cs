@@ -19,12 +19,18 @@ namespace ESS.MultiGameNotifications.Models
         public string Title;
         public string Body;
         public string ImageUrl;
+        public string ClickUrl;
         public string DeepLink;
         public string DeduplicationId;
         public string ChannelId;
         public bool OpenedFromTap;
         public bool ReceivedInForeground;
         public Dictionary<string, string> RawData = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        public bool HasImage => !string.IsNullOrWhiteSpace(ImageUrl);
+        public bool HasClickUrl => !string.IsNullOrWhiteSpace(ClickUrl);
+        public bool IsWebClickUrl =>
+            HasClickUrl && ClickUrl.Trim().StartsWith("https://", StringComparison.OrdinalIgnoreCase);
 
         public string EffectiveDeduplicationKey
         {
@@ -75,30 +81,38 @@ namespace ESS.MultiGameNotifications.Models
                 return false;
             }
 
-            string deepLink = FirstNonEmpty(normalized, "deepLink", "deep_link");
-            if (!string.IsNullOrEmpty(deepLink) && !IsSafeDeepLinkSyntax(deepLink))
+            string clickDestination = FirstNonEmpty(normalized, "clickUrl", "click_url", "deepLink", "deep_link");
+            if (!string.IsNullOrEmpty(clickDestination) && !IsSafeDeepLinkSyntax(clickDestination))
             {
-                error = $"Rejected unsafe deep link URI '{deepLink}'.";
+                error = $"Rejected unsafe click URL / deep link URI '{clickDestination}'.";
                 return false;
             }
 
-            string imageUrl = FirstNonEmpty(normalized, "imageUrl", "image_url");
+            string imageUrl = FirstNonEmpty(normalized, "imageUrl", "image_url", "gcm.notification.image");
             if (!string.IsNullOrEmpty(imageUrl) && !IsSafePublicHttpsUrl(imageUrl))
             {
                 // Drop invalid image URL without discarding the notification text
                 imageUrl = null;
             }
 
+            string rawType = FirstNonEmpty(normalized, "notificationType", "notification_type", "category");
+            string normalizedType = !string.IsNullOrWhiteSpace(rawType)
+                ? rawType.Trim().ToUpperInvariant()
+                : (!string.IsNullOrEmpty(imageUrl) && !string.IsNullOrEmpty(clickDestination)
+                    ? "IMAGE_URL"
+                    : (!string.IsNullOrEmpty(imageUrl) ? "IMAGE" : "TEXT"));
+
             payload = new ESSNotificationPayload
             {
                 SchemaVersion = schema,
                 CampaignId = FirstNonEmpty(normalized, "campaignId", "campaign_id") ?? string.Empty,
                 GameId = FirstNonEmpty(normalized, "gameId", "game_id", "game_slug") ?? string.Empty,
-                NotificationType = FirstNonEmpty(normalized, "notificationType", "category") ?? "GENERAL",
+                NotificationType = normalizedType,
                 Title = !string.IsNullOrWhiteSpace(title) ? title.Trim() : (FirstNonEmpty(normalized, "title") ?? string.Empty),
                 Body = !string.IsNullOrWhiteSpace(body) ? body.Trim() : (FirstNonEmpty(normalized, "body") ?? string.Empty),
                 ImageUrl = imageUrl,
-                DeepLink = deepLink,
+                ClickUrl = clickDestination,
+                DeepLink = clickDestination,
                 DeduplicationId = FirstNonEmpty(normalized, "deduplicationId", "dedupe_id", "google.message_id") ?? string.Empty,
                 ChannelId = FirstNonEmpty(normalized, "channelId", "channel_id") ?? string.Empty,
                 ReceivedInForeground = receivedInForeground,

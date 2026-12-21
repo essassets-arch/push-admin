@@ -423,6 +423,133 @@ namespace ESS.MultiGameNotifications.Tests.Runtime
             Assert.IsNull(unavailable.GetAttestationProofAsync("com.emperorsmartsolutions.block_grid_zen_offline", CancellationToken.None).GetAwaiter().GetResult());
         }
 
+        [Test]
+        public void PayloadAndOpenHandler_HandleTextImageAndImageUrlTypesSafely()
+        {
+            ESSNotificationSettings settings = CreateSettings("https://push-api.emperorsmartsolutions.com");
+            settings.AutoOpenHttpsClickUrls = true;
+            var openedWebUrls = new List<string>();
+            var validatedLinks = new List<string>();
+            var openedPayloads = new List<ESSNotificationPayload>();
+
+            var openHandler = new ESSNotificationOpenHandler(settings, url => openedWebUrls.Add(url));
+            openHandler.NotificationOpened += p => openedPayloads.Add(p);
+            openHandler.DeepLinkValidated += (link, _) => validatedLinks.Add(link);
+
+            // 1. Normal Text notification -> opens app cleanly, no image or external URL
+            Assert.IsTrue(ESSNotificationPayload.TryParse(
+                new Dictionary<string, string>
+                {
+                    ["schemaVersion"] = "1",
+                    ["campaignId"] = "camp-text-1",
+                    ["notificationType"] = "TEXT",
+                },
+                "Daily Reward",
+                "Collect your coins now!",
+                receivedInForeground: false,
+                openedFromTap: true,
+                out ESSNotificationPayload textPayload,
+                out string textErr));
+            Assert.IsNull(textErr);
+            Assert.AreEqual("TEXT", textPayload.NotificationType);
+            Assert.IsFalse(textPayload.HasImage);
+            Assert.IsFalse(textPayload.HasClickUrl);
+            Assert.IsTrue(openHandler.HandleNotificationOpen(textPayload));
+            Assert.AreEqual(1, openedPayloads.Count);
+            Assert.AreEqual(0, openedWebUrls.Count);
+            Assert.AreEqual(0, validatedLinks.Count);
+
+            // 2. Image-Based notification -> preserves safe HTTPS imageUrl, opens app cleanly
+            Assert.IsTrue(ESSNotificationPayload.TryParse(
+                new Dictionary<string, string>
+                {
+                    ["schemaVersion"] = "1",
+                    ["campaignId"] = "camp-img-1",
+                    ["notificationType"] = "IMAGE",
+                    ["imageUrl"] = "https://cdn.emperorsmartsolutions.com/promos/banner.jpg",
+                },
+                "New Theme",
+                "Check out our festival board!",
+                receivedInForeground: false,
+                openedFromTap: true,
+                out ESSNotificationPayload imagePayload,
+                out string imgErr));
+            Assert.IsNull(imgErr);
+            Assert.AreEqual("IMAGE", imagePayload.NotificationType);
+            Assert.IsTrue(imagePayload.HasImage);
+            Assert.IsFalse(imagePayload.HasClickUrl);
+            Assert.IsTrue(openHandler.HandleNotificationOpen(imagePayload));
+            Assert.AreEqual(2, openedPayloads.Count);
+            Assert.AreEqual(0, openedWebUrls.Count);
+
+            // 3. Image + Clickable Webpage URL -> fires DeepLinkValidated AND opens webpage automatically
+            Assert.IsTrue(ESSNotificationPayload.TryParse(
+                new Dictionary<string, string>
+                {
+                    ["schemaVersion"] = "1",
+                    ["campaignId"] = "camp-img-url-1",
+                    ["notificationType"] = "IMAGE_URL",
+                    ["image_url"] = "https://cdn.emperorsmartsolutions.com/promos/cup.png",
+                    ["click_url"] = "https://emperorsmartsolutions.com/tournaments/live",
+                },
+                "Championship Live",
+                "Tap to view event rules and rewards.",
+                receivedInForeground: false,
+                openedFromTap: true,
+                out ESSNotificationPayload webUrlPayload,
+                out string webErr));
+            Assert.IsNull(webErr);
+            Assert.AreEqual("IMAGE_URL", webUrlPayload.NotificationType);
+            Assert.IsTrue(webUrlPayload.HasImage);
+            Assert.IsTrue(webUrlPayload.HasClickUrl);
+            Assert.IsTrue(webUrlPayload.IsWebClickUrl);
+            Assert.IsTrue(openHandler.HandleNotificationOpen(webUrlPayload));
+            Assert.AreEqual(1, openedWebUrls.Count);
+            Assert.AreEqual("https://emperorsmartsolutions.com/tournaments/live", openedWebUrls[0]);
+            Assert.AreEqual(1, validatedLinks.Count);
+
+            // 4. Image + In-Game Deep Link -> fires DeepLinkValidated, does NOT call external browser opener
+            Assert.IsTrue(ESSNotificationPayload.TryParse(
+                new Dictionary<string, string>
+                {
+                    ["schemaVersion"] = "1",
+                    ["campaignId"] = "camp-img-deeplink-1",
+                    ["notificationType"] = "IMAGE_URL",
+                    ["imageUrl"] = "https://cdn.emperorsmartsolutions.com/promos/shop.png",
+                    ["clickUrl"] = "essgame://rewards",
+                },
+                "Bonus Shop",
+                "Claim your bonus chest!",
+                receivedInForeground: false,
+                openedFromTap: true,
+                out ESSNotificationPayload deepLinkPayload,
+                out string dlErr));
+            Assert.IsNull(dlErr);
+            Assert.IsFalse(deepLinkPayload.IsWebClickUrl);
+            Assert.IsTrue(openHandler.HandleNotificationOpen(deepLinkPayload));
+            Assert.AreEqual(1, openedWebUrls.Count, "Custom in-game schemes must route in-game, not open external browser.");
+            Assert.AreEqual(2, validatedLinks.Count);
+            Assert.AreEqual("essgame://rewards", validatedLinks[1]);
+
+            // 5. Unsafe click URL rejected cleanly during parse
+            Assert.IsFalse(ESSNotificationPayload.TryParse(
+                new Dictionary<string, string>
+                {
+                    ["schemaVersion"] = "1",
+                    ["campaignId"] = "camp-bad-1",
+                    ["notificationType"] = "IMAGE_URL",
+                    ["imageUrl"] = "https://cdn.emperorsmartsolutions.com/promos/shop.png",
+                    ["clickUrl"] = "javascript:alert(1)",
+                },
+                "Bad",
+                "Bad",
+                receivedInForeground: false,
+                openedFromTap: true,
+                out _,
+                out string badErr));
+            Assert.IsNotNull(badErr);
+        }
+
         // === Test Doubles ===
 
         private static ESSNotificationApiClient CreateClient(ESSNotificationSettings s, IESSNotificationHttpTransport transport, bool isDev)
@@ -469,6 +596,7 @@ namespace ESS.MultiGameNotifications.Tests.Runtime
             s.DefaultChannelName = "Game Alerts";
             s.DefaultChannelDescription = "Alerts";
             s.AllowedDeepLinkSchemes = new[] { "essgame", "https" };
+            s.AutoOpenHttpsClickUrls = true;
             s.ReservedNonPushDeepLinkPrefixes = new[] { "carromclash://oauth" };
             s.MaxRetryAttempts = 3;
             s.InitialRetryDelaySeconds = 2f;

@@ -78,8 +78,12 @@ export function humanStatusLabel(status: string): string {
     ALL_GAMES: 'All Eligible Games',
     SINGLE_GAME: 'Single Game',
     SELECTED_GAMES: 'Selected Games',
+    SPECIFIC_DEVICES: 'Specific Users',
     TOPIC: 'Topic Subscribers',
     SEGMENT: 'Audience Segment',
+    TEXT: 'Normal Text',
+    IMAGE: 'Image Notification',
+    IMAGE_URL: 'Image + Clickable URL',
   };
   return map[status] || status.replace(/_/g, ' ');
 }
@@ -117,6 +121,8 @@ export function statusBadgeTone(status: string): BadgeTone {
     case 'ENQUEUED':
     case 'PROCESSING':
     case 'SUBMITTED':
+    case 'IMAGE':
+    case 'IMAGE_URL':
       return 'info';
     default:
       return 'neutral';

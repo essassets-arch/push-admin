@@ -150,12 +150,22 @@ export class SchedulesService {
       });
     }
 
+    const targetInstallationIds =
+      campaign.targetMode === CampaignTargetMode.SPECIFIC_DEVICES &&
+      Array.isArray(campaign.targetInstallationIdsJson)
+        ? (campaign.targetInstallationIdsJson as unknown[]).filter(
+            (v): v is string => typeof v === 'string' && v.trim().length > 0,
+          )
+        : undefined;
+
     const freshTarget = await this.targetingService.resolveAndEstimate({
       targetMode: campaign.targetMode,
       gameIds:
-        campaign.targetMode === CampaignTargetMode.ALL_GAMES
+        campaign.targetMode === CampaignTargetMode.ALL_GAMES ||
+        campaign.targetMode === CampaignTargetMode.SPECIFIC_DEVICES
           ? undefined
           : campaign.targets.map((t) => t.gameId),
+      targetInstallationIds,
       topicName: campaign.targets[0]?.topicName ?? undefined,
       segmentFilter: (campaign.segmentFilterJson as SegmentFilterInput | null) ?? null,
     });

@@ -18,8 +18,8 @@ import {
   useToast,
 } from '@/components/ui/Primitives';
 import { ApiError, apiFetch } from '@/lib/api-client';
-import { formatIstDateTime, languageLabel } from '@/lib/format';
-import type { GameListItem, PaginationMeta, TemplateItem } from '@/lib/types';
+import { formatIstDateTime, humanStatusLabel, languageLabel } from '@/lib/format';
+import type { GameListItem, NotificationType, PaginationMeta, TemplateItem } from '@/lib/types';
 
 export default function TemplatesPage() {
   const { hasPermission } = useAuth();
@@ -52,6 +52,7 @@ export default function TemplatesPage() {
   const [formName, setFormName] = useState('');
   const [formGameId, setFormGameId] = useState('');
   const [formLanguage, setFormLanguage] = useState('en');
+  const [formNotificationType, setFormNotificationType] = useState<NotificationType>('TEXT');
   const [formTitle, setFormTitle] = useState('');
   const [formBody, setFormBody] = useState('');
   const [formImageUrl, setFormImageUrl] = useState('');
@@ -110,6 +111,7 @@ export default function TemplatesPage() {
     setFormName('');
     setFormGameId('');
     setFormLanguage('en');
+    setFormNotificationType('TEXT');
     setFormTitle('');
     setFormBody('');
     setFormImageUrl('');
@@ -122,10 +124,18 @@ export default function TemplatesPage() {
     setFormName(t.name);
     setFormGameId(t.gameId || '');
     setFormLanguage(t.language);
+    setFormNotificationType(
+      t.notificationType ||
+        (t.imageUrl && (t.clickUrl || t.deepLink)
+          ? 'IMAGE_URL'
+          : t.imageUrl
+            ? 'IMAGE'
+            : 'TEXT'),
+    );
     setFormTitle(t.title);
     setFormBody(t.body);
     setFormImageUrl(t.imageUrl || '');
-    setFormDeepLink(t.deepLink || '');
+    setFormDeepLink(t.clickUrl || t.deepLink || '');
     setModalOpen(true);
   };
 
@@ -137,14 +147,18 @@ export default function TemplatesPage() {
     }
     setSaving(true);
     try {
+      const includeImage = formNotificationType === 'IMAGE' || formNotificationType === 'IMAGE_URL';
+      const includeClick = formNotificationType === 'IMAGE_URL';
       const payload = {
         name: formName.trim(),
         gameId: formGameId || undefined,
         language: formLanguage,
+        notificationType: formNotificationType,
         title: formTitle.trim(),
         body: formBody.trim(),
-        imageUrl: formImageUrl.trim() || undefined,
-        deepLink: formDeepLink.trim() || undefined,
+        imageUrl: includeImage ? formImageUrl.trim() || undefined : null,
+        clickUrl: includeClick ? formDeepLink.trim() || undefined : null,
+        deepLink: includeClick ? formDeepLink.trim() || undefined : null,
       };
       if (editing) {
         await apiFetch(`/templates/${editing.id}`, { method: 'PATCH', body: payload });
@@ -278,6 +292,16 @@ export default function TemplatesPage() {
                         </h3>
                         <span className="rounded-full bg-[#EFF6FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#1D4ED8]">
                           {languageLabel(tpl.language)}
+                        </span>
+                        <span className="rounded-full bg-[#EEF2FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#4338CA]">
+                          {humanStatusLabel(
+                            tpl.notificationType ||
+                              (tpl.imageUrl && (tpl.clickUrl || tpl.deepLink)
+                                ? 'IMAGE_URL'
+                                : tpl.imageUrl
+                                  ? 'IMAGE'
+                                  : 'TEXT'),
+                          )}
                         </span>
                         <span className="rounded-full bg-[#F1F5F9] px-2.5 py-0.5 text-[11px] font-medium text-[#475569]">
                           {tpl.game ? tpl.game.name : 'General'}
@@ -449,30 +473,65 @@ export default function TemplatesPage() {
             </div>
           )}
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-[#334155]">
-                Image URL (optional HTTPS)
-              </label>
-              <input
-                value={formImageUrl}
-                onChange={(e) => setFormImageUrl(e.target.value)}
-                placeholder="https://..."
-                className="h-9 w-full rounded-lg border border-[#CBD5E1] px-3 text-sm"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-[#334155]">
-                Deep Link (optional)
-              </label>
-              <input
-                value={formDeepLink}
-                onChange={(e) => setFormDeepLink(e.target.value)}
-                placeholder="essgame://rewards"
-                className="h-9 w-full rounded-lg border border-[#CBD5E1] px-3 font-mono text-sm"
-              />
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-[#334155]">
+              Notification Type *
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  { key: 'TEXT', label: 'Normal Text' },
+                  { key: 'IMAGE', label: 'Image' },
+                  { key: 'IMAGE_URL', label: 'Image + URL' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => setFormNotificationType(opt.key)}
+                  className={`rounded-lg border px-2.5 py-2 text-xs font-semibold cursor-pointer ${
+                    formNotificationType === opt.key
+                      ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8]'
+                      : 'border-[#E4E8F0] bg-white text-[#475569]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
             </div>
           </div>
+
+          {(formNotificationType === 'IMAGE' || formNotificationType === 'IMAGE_URL') && (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className={formNotificationType === 'IMAGE' ? 'sm:col-span-2' : ''}>
+                <label className="mb-1 block text-xs font-semibold text-[#334155]">
+                  Promotional Image URL * (HTTPS)
+                </label>
+                <input
+                  required
+                  type="url"
+                  value={formImageUrl}
+                  onChange={(e) => setFormImageUrl(e.target.value)}
+                  placeholder="https://cdn.emperorsmartsolutions.com/banner.jpg"
+                  className="h-9 w-full rounded-lg border border-[#CBD5E1] px-3 text-sm"
+                />
+              </div>
+              {formNotificationType === 'IMAGE_URL' && (
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#334155]">
+                    Click URL / Deep Link *
+                  </label>
+                  <input
+                    required
+                    value={formDeepLink}
+                    onChange={(e) => setFormDeepLink(e.target.value)}
+                    placeholder="https://... or essgame://rewards"
+                    className="h-9 w-full rounded-lg border border-[#CBD5E1] px-3 font-mono text-sm"
+                  />
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="secondary" onClick={() => setModalOpen(false)}>

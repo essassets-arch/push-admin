@@ -35,6 +35,7 @@ function CampaignsContent() {
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [status, setStatus] = useState(searchParams.get('status') || '');
+  const [notificationType, setNotificationType] = useState('');
   const [targetMode, setTargetMode] = useState('');
   const [gameId, setGameId] = useState(searchParams.get('gameId') || '');
   const [page, setPage] = useState(1);
@@ -63,6 +64,7 @@ function CampaignsContent() {
       const qs = new URLSearchParams({ page: String(page), limit: '25' });
       if (debouncedSearch.trim()) qs.set('search', debouncedSearch.trim());
       if (status) qs.set('status', status);
+      if (notificationType) qs.set('notificationType', notificationType);
       if (targetMode) qs.set('targetMode', targetMode);
       if (gameId) qs.set('gameId', gameId);
       const res = await apiFetch<{ items: CampaignListItem[]; pagination: PaginationMeta }>(
@@ -75,7 +77,7 @@ function CampaignsContent() {
     } finally {
       setLoading(false);
     }
-  }, [page, debouncedSearch, status, targetMode, gameId]);
+  }, [page, debouncedSearch, status, notificationType, targetMode, gameId]);
 
   useEffect(() => {
     void loadCampaigns();
@@ -100,7 +102,7 @@ function CampaignsContent() {
 
       <Card padding="p-3.5" className="mb-5">
         <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
-          <div className="relative md:col-span-4">
+          <div className="relative md:col-span-3">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#94A3B8]" />
             <input
               value={search}
@@ -110,13 +112,27 @@ function CampaignsContent() {
             />
           </div>
           <select
+            aria-label="Filter by notification type"
+            value={notificationType}
+            onChange={(e) => {
+              setNotificationType(e.target.value);
+              setPage(1);
+            }}
+            className="h-9 rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm md:col-span-2"
+          >
+            <option value="">All Types</option>
+            <option value="TEXT">Normal Text</option>
+            <option value="IMAGE">Image Notification</option>
+            <option value="IMAGE_URL">Image + Clickable URL</option>
+          </select>
+          <select
             aria-label="Filter by status"
             value={status}
             onChange={(e) => {
               setStatus(e.target.value);
               setPage(1);
             }}
-            className="h-9 rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm md:col-span-3"
+            className="h-9 rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm md:col-span-2"
           >
             <option value="">All Statuses</option>
             <option value="DRAFT">Draft</option>
@@ -141,6 +157,7 @@ function CampaignsContent() {
             <option value="SINGLE_GAME">Single Game</option>
             <option value="SELECTED_GAMES">Selected Games</option>
             <option value="ALL_GAMES">All Games</option>
+            <option value="SPECIFIC_DEVICES">Specific Users</option>
             <option value="TOPIC">Topic</option>
             <option value="SEGMENT">Segment</option>
           </select>
@@ -200,12 +217,17 @@ function CampaignsContent() {
                 {items.map((c) => (
                   <tr key={c.id} className="hover:bg-[#FAFBFD]">
                     <td className="px-5 py-3.5">
-                      <Link
-                        href={`/campaigns/${c.id}`}
-                        className="font-semibold text-[#0F172A] hover:text-[#1D4ED8]"
-                      >
-                        {c.name}
-                      </Link>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Link
+                          href={`/campaigns/${c.id}`}
+                          className="font-semibold text-[#0F172A] hover:text-[#1D4ED8]"
+                        >
+                          {c.name}
+                        </Link>
+                        <span className="rounded bg-[#EFF6FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D4ED8]">
+                          {humanStatusLabel(c.notificationType || 'TEXT')}
+                        </span>
+                      </div>
                       <p className="max-w-xs truncate text-xs text-[#64748B]">{c.title}</p>
                     </td>
                     <td className="px-4 py-3.5">

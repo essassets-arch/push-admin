@@ -3,6 +3,7 @@ import { App, cert, getApps, initializeApp, SDK_VERSION, ServiceAccount } from '
 import { getAppCheck } from 'firebase-admin/app-check';
 import {
   AndroidConfig,
+  ApnsConfig,
   BatchResponse,
   FidMulticastMessage,
   getMessaging,
@@ -14,9 +15,11 @@ import { appLogger } from '../../common/logger/app-logger';
 export type FcmFailureClass = 'PERMANENT_TOKEN' | 'PERMANENT_CONFIG' | 'TRANSIENT';
 
 export interface FcmMessagePayload {
+  notificationType?: 'TEXT' | 'IMAGE' | 'IMAGE_URL';
   title: string;
   body: string;
   imageUrl?: string | null;
+  clickUrl?: string | null;
   channelId?: string;
   priority: 'NORMAL' | 'HIGH';
   data: Record<string, string>;
@@ -157,6 +160,25 @@ export class FirebaseMessagingService implements OnModuleInit {
     };
   }
 
+  private buildApnsConfig(payload: FcmMessagePayload): ApnsConfig {
+    return {
+      headers: {
+        'apns-priority': payload.priority === 'HIGH' ? '10' : '5',
+      },
+      payload: {
+        aps: {
+          alert: {
+            title: payload.title,
+            body: payload.body,
+          },
+          sound: 'default',
+          ...(payload.imageUrl ? { mutableContent: true } : {}),
+        },
+      },
+      ...(payload.imageUrl ? { fcmOptions: { imageUrl: payload.imageUrl } } : {}),
+    };
+  }
+
   private mapBatchResponses(response: BatchResponse): FcmSingleResult[] {
     return response.responses.map((r) => {
       if (r.success) {
@@ -215,6 +237,7 @@ export class FirebaseMessagingService implements OnModuleInit {
       },
       data: payload.data,
       android: this.buildAndroidConfig(payload),
+      apns: this.buildApnsConfig(payload),
     };
 
     const response = await getMessaging(this.firebaseApp).sendEachForMulticast(message);
@@ -261,6 +284,7 @@ export class FirebaseMessagingService implements OnModuleInit {
       },
       data: payload.data,
       android: this.buildAndroidConfig(payload),
+      apns: this.buildApnsConfig(payload),
     });
 
     return this.mapBatchResponses(response);
@@ -298,6 +322,7 @@ export class FirebaseMessagingService implements OnModuleInit {
         },
         data: payload.data,
         android: this.buildAndroidConfig(payload),
+        apns: this.buildApnsConfig(payload),
       });
       return { success: true, messageId: msgId };
     } catch (err: unknown) {

@@ -11,6 +11,7 @@ import {
   CampaignStatus,
   CampaignTargetMode,
   DeliveryStatus,
+  NotificationType,
   Prisma,
   ScheduleStatus,
 } from '@prisma/client';
@@ -18,6 +19,7 @@ import type { Response } from 'express';
 import crypto from 'node:crypto';
 import {
   CustomDataPayloadSchema,
+  isSafeClickUrl,
   isSafeDeepLink,
   isSafePublicHttpsUrl,
 } from '@ess-push/shared';
@@ -58,28 +60,39 @@ export class CampaignsService {
   ) {}
 
   private validateContentFields(input: {
+    notificationType?: NotificationType;
     imageUrl?: string | null;
     deepLink?: string | null;
+    clickUrl?: string | null;
     customData?: Record<string, string>;
-  }): Record<string, string> {
-    if (input.imageUrl && input.imageUrl.trim() !== '') {
-      if (!isSafePublicHttpsUrl(input.imageUrl)) {
-        throw new BadRequestException({
-          code: 'INVALID_IMAGE_URL',
-          message: 'Image URL must be a valid public HTTPS URL.',
-        });
-      }
+  }): {
+    notificationType: NotificationType;
+    imageUrl: string | null;
+    clickUrl: string | null;
+    deepLink: string | null;
+    customData: Record<string, string>;
+  } {
+    const rawImage = input.imageUrl?.trim() || null;
+    const rawClick = input.clickUrl?.trim() || input.deepLink?.trim() || null;
+
+    if (rawImage && !isSafePublicHttpsUrl(rawImage)) {
+      throw new BadRequestException({
+        code: 'INVALID_IMAGE_URL',
+        message: 'Image URL must be a valid public HTTPS URL.',
+      });
     }
 
-    if (input.deepLink && input.deepLink.trim() !== '') {
-      if (!isSafeDeepLink(input.deepLink)) {
-        throw new BadRequestException({
-          code: 'INVALID_DEEP_LINK',
-          message: 'Deep link uses an unsupported or unsafe URI scheme.',
-        });
-      }
+    if (rawClick && !isSafeClickUrl(rawClick)) {
+      const isClickField = Boolean(input.clickUrl?.trim());
+      throw new BadRequestException({
+        code: isClickField ? 'INVALID_CLICK_URL' : 'INVALID_DEEP_LINK',
+        message: isClickField
+          ? 'Click URL or deep link uses an unsupported or unsafe URI scheme.'
+          : 'Deep link uses an unsupported or unsafe URI scheme.',
+      });
     }
 
+    let customData: Record<string, string> = {};
     if (input.customData !== undefined) {
       const parsed = CustomDataPayloadSchema.safeParse(input.customData);
       if (!parsed.success) {
@@ -88,15 +101,92 @@ export class CampaignsService {
           message: parsed.error.issues.map((i) => i.message).join('; '),
         });
       }
-      return parsed.data;
+      customData = parsed.data;
     }
-    return {};
+
+    if (input.notificationType) {
+      if (input.notificationType === NotificationType.TEXT) {
+        return {
+          notificationType: NotificationType.TEXT,
+          imageUrl: null,
+          clickUrl: null,
+          deepLink: null,
+          customData,
+        };
+      }
+      if (input.notificationType === NotificationType.IMAGE) {
+        if (!rawImage) {
+          throw new BadRequestException({
+            code: 'IMAGE_URL_REQUIRED',
+            message: 'Promotional Image URL is required for Image notifications.',
+          });
+        }
+        return {
+          notificationType: NotificationType.IMAGE,
+          imageUrl: rawImage,
+          clickUrl: null,
+          deepLink: null,
+          customData,
+        };
+      }
+      if (input.notificationType === NotificationType.IMAGE_URL) {
+        if (!rawImage) {
+          throw new BadRequestException({
+            code: 'IMAGE_URL_REQUIRED',
+            message: 'Promotional Image URL is required for Image + Clickable URL notifications.',
+          });
+        }
+        if (!rawClick) {
+          throw new BadRequestException({
+            code: 'CLICK_URL_REQUIRED',
+            message: 'Click URL or deep link is required for Image + Clickable URL notifications.',
+          });
+        }
+        return {
+          notificationType: NotificationType.IMAGE_URL,
+          imageUrl: rawImage,
+          clickUrl: rawClick,
+          deepLink: rawClick,
+          customData,
+        };
+      }
+    }
+
+    // Legacy caller fallback (notificationType omitted): infer cleanly while preserving fields
+    const inferredType =
+      rawImage && rawClick
+        ? NotificationType.IMAGE_URL
+        : rawImage
+          ? NotificationType.IMAGE
+          : NotificationType.TEXT;
+
+    if (input.deepLink && input.deepLink.trim() !== '' && !isSafeDeepLink(input.deepLink)) {
+      throw new BadRequestException({
+        code: 'INVALID_DEEP_LINK',
+        message: 'Deep link uses an unsupported or unsafe URI scheme.',
+      });
+    }
+
+    return {
+      notificationType: inferredType,
+      imageUrl: rawImage,
+      clickUrl: rawClick,
+      deepLink: rawClick,
+      customData,
+    };
+  }
+
+  private extractStoredInstallationIds(val: Prisma.JsonValue | null | undefined): string[] | undefined {
+    if (!Array.isArray(val)) return undefined;
+    const ids = val.filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
+    return ids.length > 0 ? ids : undefined;
   }
 
   async estimate(dto: EstimateTargetDto) {
     return this.targetingService.resolveAndEstimate({
       targetMode: dto.targetMode,
       gameIds: dto.gameIds,
+      targetInstallationIds: dto.targetInstallationIds,
       topicName: dto.topicName,
       segmentFilter: dto.segmentFilter ?? null,
     });
@@ -108,9 +198,11 @@ export class CampaignsService {
     meta: RequestMeta,
     headerIdempotencyKey?: string,
   ) {
-    const customData = this.validateContentFields({
+    const validated = this.validateContentFields({
+      notificationType: dto.notificationType,
       imageUrl: dto.imageUrl,
       deepLink: dto.deepLink,
+      clickUrl: dto.clickUrl,
       customData: dto.customData,
     });
 
@@ -140,9 +232,15 @@ export class CampaignsService {
       }
     }
 
+    const uniqueInstallIds =
+      dto.targetMode === CampaignTargetMode.SPECIFIC_DEVICES
+        ? Array.from(new Set(dto.targetInstallationIds || []))
+        : undefined;
+
     const resolvedTarget = await this.targetingService.resolveAndEstimate({
       targetMode: dto.targetMode,
       gameIds: dto.gameIds,
+      targetInstallationIds: uniqueInstallIds,
       topicName: dto.topicName,
       segmentFilter: dto.segmentFilter ?? null,
     });
@@ -152,20 +250,25 @@ export class CampaignsService {
         data: {
           name: dto.name.trim(),
           templateId: dto.templateId ?? null,
+          notificationType: validated.notificationType,
           title: dto.title.trim(),
           body: dto.body.trim(),
-          imageUrl: dto.imageUrl?.trim() || null,
+          imageUrl: validated.imageUrl,
           iconConfigJson: dto.iconConfig
             ? (dto.iconConfig as Prisma.InputJsonValue)
             : Prisma.JsonNull,
           category: dto.category?.trim() || 'general',
-          deepLink: dto.deepLink?.trim() || null,
-          customDataJson: customData as Prisma.InputJsonValue,
+          deepLink: validated.deepLink,
+          clickUrl: validated.clickUrl,
+          customDataJson: validated.customData as Prisma.InputJsonValue,
           language: dto.language?.trim() || 'en',
           priority: dto.priority ?? CampaignPriority.HIGH,
           targetMode: dto.targetMode,
           segmentFilterJson: dto.segmentFilter
             ? (dto.segmentFilter as unknown as Prisma.InputJsonValue)
+            : Prisma.JsonNull,
+          targetInstallationIdsJson: uniqueInstallIds
+            ? (uniqueInstallIds as unknown as Prisma.InputJsonValue)
             : Prisma.JsonNull,
           status: CampaignStatus.DRAFT,
           idempotencyKey,
@@ -207,6 +310,7 @@ export class CampaignsService {
       resourceId: campaign.id,
       afterJson: {
         name: campaign.name,
+        notificationType: campaign.notificationType,
         targetMode: campaign.targetMode,
         affectedGameCount: campaign.targets.length,
         estimatedTargetCount: campaign.estimatedTargetCount,
@@ -223,6 +327,7 @@ export class CampaignsService {
     page?: number;
     limit?: number;
     status?: string;
+    notificationType?: string;
     targetMode?: string;
     gameId?: string;
     search?: string;
@@ -241,6 +346,12 @@ export class CampaignsService {
     const where: Prisma.NotificationCampaignWhereInput = { deletedAt: null };
     if (params.status && Object.values(CampaignStatus).includes(params.status as CampaignStatus)) {
       where.status = params.status as CampaignStatus;
+    }
+    if (
+      params.notificationType &&
+      Object.values(NotificationType).includes(params.notificationType as NotificationType)
+    ) {
+      where.notificationType = params.notificationType as NotificationType;
     }
     if (
       params.targetMode &&
@@ -479,26 +590,51 @@ export class CampaignsService {
       });
     }
 
-    const customData =
-      dto.customData !== undefined
-        ? this.validateContentFields({
-            imageUrl: dto.imageUrl,
-            deepLink: dto.deepLink,
-            customData: dto.customData,
-          })
-        : undefined;
-    if (dto.customData === undefined) {
-      this.validateContentFields({ imageUrl: dto.imageUrl, deepLink: dto.deepLink });
-    }
+    const nextNotificationType = dto.notificationType ?? existing.notificationType;
+    const nextImageCandidate = dto.imageUrl !== undefined ? dto.imageUrl : existing.imageUrl;
+    const nextClickCandidate =
+      dto.clickUrl !== undefined
+        ? dto.clickUrl
+        : dto.deepLink !== undefined
+          ? dto.deepLink
+          : existing.clickUrl ?? existing.deepLink;
+
+    const contentChanged =
+      dto.notificationType !== undefined ||
+      dto.imageUrl !== undefined ||
+      dto.clickUrl !== undefined ||
+      dto.deepLink !== undefined ||
+      dto.customData !== undefined;
+
+    const validatedContent = contentChanged
+      ? this.validateContentFields({
+          notificationType: nextNotificationType,
+          imageUrl: nextImageCandidate,
+          clickUrl: nextClickCandidate,
+          deepLink: nextClickCandidate,
+          customData: dto.customData,
+        })
+      : null;
 
     const targetChanged =
       dto.targetMode !== undefined ||
       dto.gameIds !== undefined ||
+      dto.targetInstallationIds !== undefined ||
       dto.topicName !== undefined ||
       dto.segmentFilter !== undefined;
 
     const nextTargetMode = dto.targetMode ?? existing.targetMode;
     const nextGameIds = dto.gameIds ?? existing.targets.map((t) => t.gameId);
+    const nextInstallIds =
+      nextTargetMode === CampaignTargetMode.SPECIFIC_DEVICES
+        ? Array.from(
+            new Set(
+              dto.targetInstallationIds ??
+                this.extractStoredInstallationIds(existing.targetInstallationIdsJson) ??
+                [],
+            ),
+          )
+        : undefined;
     const nextTopicName = dto.topicName ?? existing.targets[0]?.topicName ?? undefined;
     const nextSegmentFilter =
       dto.segmentFilter !== undefined
@@ -509,6 +645,7 @@ export class CampaignsService {
       ? await this.targetingService.resolveAndEstimate({
           targetMode: nextTargetMode,
           gameIds: nextGameIds,
+          targetInstallationIds: nextInstallIds,
           topicName: nextTopicName,
           segmentFilter: nextSegmentFilter,
         })
@@ -521,7 +658,14 @@ export class CampaignsService {
           ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
           ...(dto.title !== undefined ? { title: dto.title.trim() } : {}),
           ...(dto.body !== undefined ? { body: dto.body.trim() } : {}),
-          ...(dto.imageUrl !== undefined ? { imageUrl: dto.imageUrl?.trim() || null } : {}),
+          ...(validatedContent
+            ? {
+                notificationType: validatedContent.notificationType,
+                imageUrl: validatedContent.imageUrl,
+                clickUrl: validatedContent.clickUrl,
+                deepLink: validatedContent.deepLink,
+              }
+            : {}),
           ...(dto.iconConfig !== undefined
             ? {
                 iconConfigJson: dto.iconConfig
@@ -530,9 +674,8 @@ export class CampaignsService {
               }
             : {}),
           ...(dto.category !== undefined ? { category: dto.category.trim() } : {}),
-          ...(dto.deepLink !== undefined ? { deepLink: dto.deepLink?.trim() || null } : {}),
-          ...(customData !== undefined
-            ? { customDataJson: customData as Prisma.InputJsonValue }
+          ...(dto.customData !== undefined && validatedContent
+            ? { customDataJson: validatedContent.customData as Prisma.InputJsonValue }
             : {}),
           ...(dto.language !== undefined ? { language: dto.language.trim() } : {}),
           ...(dto.priority !== undefined ? { priority: dto.priority } : {}),
@@ -541,6 +684,9 @@ export class CampaignsService {
                 targetMode: nextTargetMode,
                 segmentFilterJson: nextSegmentFilter
                   ? (nextSegmentFilter as unknown as Prisma.InputJsonValue)
+                  : Prisma.JsonNull,
+                targetInstallationIdsJson: nextInstallIds
+                  ? (nextInstallIds as unknown as Prisma.InputJsonValue)
                   : Prisma.JsonNull,
                 estimatedTargetCount: resolvedTarget.totalEstimatedInstallations,
               }
@@ -649,9 +795,14 @@ export class CampaignsService {
       const freshTarget = await this.targetingService.resolveAndEstimate({
         targetMode: campaign.targetMode,
         gameIds:
-          campaign.targetMode === CampaignTargetMode.ALL_GAMES
+          campaign.targetMode === CampaignTargetMode.ALL_GAMES ||
+          campaign.targetMode === CampaignTargetMode.SPECIFIC_DEVICES
             ? undefined
             : campaign.targets.map((t) => t.gameId),
+        targetInstallationIds:
+          campaign.targetMode === CampaignTargetMode.SPECIFIC_DEVICES
+            ? this.extractStoredInstallationIds(campaign.targetInstallationIdsJson)
+            : undefined,
         topicName: campaign.targets[0]?.topicName ?? undefined,
         segmentFilter: (campaign.segmentFilterJson as SegmentFilterInput | null) ?? null,
       });
@@ -753,19 +904,36 @@ export class CampaignsService {
         if (v !== null && v !== undefined) customData[k] = String(v);
       }
     }
+    const effectiveType = campaign.notificationType || NotificationType.TEXT;
+    const effectiveImageUrl =
+      effectiveType === NotificationType.TEXT ? null : campaign.imageUrl || null;
+    const effectiveClickUrl =
+      effectiveType === NotificationType.IMAGE_URL
+        ? campaign.clickUrl || campaign.deepLink || null
+        : effectiveType === NotificationType.TEXT
+          ? campaign.deepLink || null
+          : null;
+
     customData.campaign_id = campaign.id;
     customData.campaignId = campaign.id;
     customData.game_id = installation.gameId;
     customData.gameId = installation.gameId;
     customData.game_slug = installation.game.slug;
     customData.category = campaign.category;
-    customData.notificationType = campaign.category;
+    customData.notificationType = effectiveType;
+    customData.notification_type = effectiveType;
     customData.payload_version = '1';
     customData.schemaVersion = '1';
     customData.is_test = 'true';
-    if (campaign.deepLink) {
-      customData.deep_link = campaign.deepLink;
-      customData.deepLink = campaign.deepLink;
+    if (effectiveImageUrl) {
+      customData.image_url = effectiveImageUrl;
+      customData.imageUrl = effectiveImageUrl;
+    }
+    if (effectiveClickUrl) {
+      customData.click_url = effectiveClickUrl;
+      customData.clickUrl = effectiveClickUrl;
+      customData.deep_link = effectiveClickUrl;
+      customData.deepLink = effectiveClickUrl;
     }
 
     const pushTarget = this.deliveryService.resolveDecryptedPushTarget(installation);
@@ -777,9 +945,11 @@ export class CampaignsService {
     }
 
     const msgPayload = {
+      notificationType: effectiveType,
       title: campaign.title,
       body: campaign.body,
-      imageUrl: campaign.imageUrl,
+      imageUrl: effectiveImageUrl,
+      clickUrl: effectiveClickUrl,
       channelId: installation.game.defaultChannelId,
       priority: campaign.priority,
       data: customData,

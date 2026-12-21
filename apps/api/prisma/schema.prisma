@@ -64,10 +64,17 @@ enum CampaignPriority {
   HIGH
 }
 
+enum NotificationType {
+  TEXT
+  IMAGE
+  IMAGE_URL
+}
+
 enum CampaignTargetMode {
   ALL_GAMES
   SINGLE_GAME
   SELECTED_GAMES
+  SPECIFIC_DEVICES
   TOPIC
   SEGMENT
 }
@@ -388,20 +395,22 @@ model GameTopicSubscription {
 }
 
 model NotificationTemplate {
-  id                  String    @id @default(uuid()) @db.Uuid
-  gameId              String?   @map("game_id") @db.Uuid
-  name                String    @db.VarChar(120)
-  language            String    @default("en") @db.VarChar(12)
-  title               String    @db.VarChar(120)
-  body                String    @db.VarChar(500)
-  imageUrl            String?   @map("image_url") @db.VarChar(512)
-  deepLink            String?   @map("deep_link") @db.VarChar(512)
-  customPayloadJson   Json      @default("{}") @map("custom_payload_json")
-  variablesSchemaJson Json      @default("[]") @map("variables_schema_json")
-  createdById         String?   @map("created_by_id") @db.Uuid
-  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
-  deletedAt           DateTime? @map("deleted_at") @db.Timestamptz(6)
+  id                  String           @id @default(uuid()) @db.Uuid
+  gameId              String?          @map("game_id") @db.Uuid
+  name                String           @db.VarChar(120)
+  language            String           @default("en") @db.VarChar(12)
+  notificationType    NotificationType @default(TEXT) @map("notification_type")
+  title               String           @db.VarChar(120)
+  body                String           @db.VarChar(500)
+  imageUrl            String?          @map("image_url") @db.VarChar(512)
+  deepLink            String?          @map("deep_link") @db.VarChar(512)
+  clickUrl            String?          @map("click_url") @db.VarChar(512)
+  customPayloadJson   Json             @default("{}") @map("custom_payload_json")
+  variablesSchemaJson Json             @default("[]") @map("variables_schema_json")
+  createdById         String?          @map("created_by_id") @db.Uuid
+  createdAt           DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt           DateTime?        @map("deleted_at") @db.Timestamptz(6)
 
   game      Game?                  @relation(fields: [gameId], references: [id], onDelete: SetNull)
   createdBy AdminUser?             @relation(fields: [createdById], references: [id], onDelete: SetNull)
@@ -412,33 +421,36 @@ model NotificationTemplate {
 }
 
 model NotificationCampaign {
-  id                   String             @id @default(uuid()) @db.Uuid
-  name                 String             @db.VarChar(140)
-  templateId           String?            @map("template_id") @db.Uuid
-  title                String             @db.VarChar(120)
-  body                 String             @db.VarChar(500)
-  imageUrl             String?            @map("image_url") @db.VarChar(512)
-  iconConfigJson       Json?              @map("icon_config_json")
-  category             String             @default("general") @db.VarChar(48)
-  deepLink             String?            @map("deep_link") @db.VarChar(512)
-  customDataJson       Json               @default("{}") @map("custom_data_json")
-  language             String             @default("en") @db.VarChar(12)
-  priority             CampaignPriority   @default(HIGH)
-  targetMode           CampaignTargetMode @map("target_mode")
-  segmentFilterJson    Json?              @map("segment_filter_json")
-  status               CampaignStatus     @default(DRAFT)
-  idempotencyKey       String             @unique @map("idempotency_key") @db.VarChar(128)
-  estimatedTargetCount Int                @default(0) @map("estimated_target_count")
-  submittedCount       Int                @default(0) @map("submitted_count")
-  fcmAcceptedCount     Int                @default(0) @map("fcm_accepted_count")
-  failedCount          Int                @default(0) @map("failed_count")
-  createdById          String?            @map("created_by_id") @db.Uuid
-  submittedAt          DateTime?          @map("submitted_at") @db.Timestamptz(6)
-  completedAt          DateTime?          @map("completed_at") @db.Timestamptz(6)
-  cancelledAt          DateTime?          @map("cancelled_at") @db.Timestamptz(6)
-  createdAt            DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt            DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
-  deletedAt            DateTime?          @map("deleted_at") @db.Timestamptz(6)
+  id                        String             @id @default(uuid()) @db.Uuid
+  name                      String             @db.VarChar(140)
+  templateId                String?            @map("template_id") @db.Uuid
+  notificationType          NotificationType   @default(TEXT) @map("notification_type")
+  title                     String             @db.VarChar(120)
+  body                      String             @db.VarChar(500)
+  imageUrl                  String?            @map("image_url") @db.VarChar(512)
+  iconConfigJson            Json?              @map("icon_config_json")
+  category                  String             @default("general") @db.VarChar(48)
+  deepLink                  String?            @map("deep_link") @db.VarChar(512)
+  clickUrl                  String?            @map("click_url") @db.VarChar(512)
+  customDataJson            Json               @default("{}") @map("custom_data_json")
+  language                  String             @default("en") @db.VarChar(12)
+  priority                  CampaignPriority   @default(HIGH)
+  targetMode                CampaignTargetMode @map("target_mode")
+  segmentFilterJson         Json?              @map("segment_filter_json")
+  targetInstallationIdsJson Json?              @map("target_installation_ids_json")
+  status                    CampaignStatus     @default(DRAFT)
+  idempotencyKey            String             @unique @map("idempotency_key") @db.VarChar(128)
+  estimatedTargetCount      Int                @default(0) @map("estimated_target_count")
+  submittedCount            Int                @default(0) @map("submitted_count")
+  fcmAcceptedCount          Int                @default(0) @map("fcm_accepted_count")
+  failedCount               Int                @default(0) @map("failed_count")
+  createdById               String?            @map("created_by_id") @db.Uuid
+  submittedAt               DateTime?          @map("submitted_at") @db.Timestamptz(6)
+  completedAt               DateTime?          @map("completed_at") @db.Timestamptz(6)
+  cancelledAt               DateTime?          @map("cancelled_at") @db.Timestamptz(6)
+  createdAt                 DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                 DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt                 DateTime?          @map("deleted_at") @db.Timestamptz(6)
 
   template   NotificationTemplate?  @relation(fields: [templateId], references: [id], onDelete: SetNull)
   createdBy  AdminUser?             @relation(fields: [createdById], references: [id], onDelete: SetNull)
@@ -448,6 +460,7 @@ model NotificationCampaign {
   events     NotificationEvent[]
 
   @@index([status, createdAt(sort: Desc)])
+  @@index([notificationType, createdAt(sort: Desc)])
   @@index([createdById, createdAt(sort: Desc)])
   @@index([submittedAt(sort: Desc)])
   @@map("notification_campaigns")

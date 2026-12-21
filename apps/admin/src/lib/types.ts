@@ -183,18 +183,29 @@ export interface CampaignTargetSummary {
   };
 }
 
+export type NotificationType = 'TEXT' | 'IMAGE' | 'IMAGE_URL';
+
 export interface CampaignListItem {
   id: string;
   name: string;
+  notificationType?: NotificationType;
   title: string;
   body: string;
   imageUrl: string | null;
   category: string;
   deepLink: string | null;
+  clickUrl?: string | null;
   customDataJson: Record<string, string>;
   language: string;
   priority: 'NORMAL' | 'HIGH';
-  targetMode: 'ALL_GAMES' | 'SINGLE_GAME' | 'SELECTED_GAMES' | 'TOPIC' | 'SEGMENT';
+  targetMode:
+    | 'ALL_GAMES'
+    | 'SINGLE_GAME'
+    | 'SELECTED_GAMES'
+    | 'SPECIFIC_DEVICES'
+    | 'TOPIC'
+    | 'SEGMENT';
+  targetInstallationIdsJson?: string[] | null;
   status:
     | 'DRAFT'
     | 'SCHEDULED'
@@ -299,10 +310,12 @@ export interface TemplateItem {
   gameId: string | null;
   name: string;
   language: string;
+  notificationType?: NotificationType;
   title: string;
   body: string;
   imageUrl: string | null;
   deepLink: string | null;
+  clickUrl?: string | null;
   customPayloadJson: Record<string, string>;
   variablesSchemaJson: string[];
   createdAt: string;

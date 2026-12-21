@@ -86,10 +86,14 @@ export const CAMPAIGN_STATUSES = [
 ] as const;
 export type CampaignStatus = (typeof CAMPAIGN_STATUSES)[number];
 
+export const NOTIFICATION_TYPES = ['TEXT', 'IMAGE', 'IMAGE_URL'] as const;
+export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
+
 export const TARGET_MODES = [
   'ALL_GAMES',
   'SINGLE_GAME',
   'SELECTED_GAMES',
+  'SPECIFIC_DEVICES',
   'TOPIC',
   'SEGMENT',
 ] as const;
@@ -225,11 +229,18 @@ export function isSafePublicHttpsUrl(rawUrl: string): boolean {
 export function isSafeDeepLink(rawLink: string): boolean {
   const trimmed = rawLink.trim();
   if (!trimmed || trimmed.length > 512) return false;
-  if (/^(javascript|data|file|vbscript|intent):/i.test(trimmed)) return false;
+  if (/^(javascript|data|file|vbscript|intent|content):/i.test(trimmed)) return false;
   if (/^https:\/\//i.test(trimmed)) {
     return isSafePublicHttpsUrl(trimmed);
   }
   return /^[a-z][a-z0-9+.-]{1,31}:\/\/[a-zA-Z0-9._~:/?#[\]@!$&'()*+,;=%-]+$/.test(trimmed);
+}
+
+/**
+ * Validates notification click destination URLs (public https:// webpage or approved app deep-link URI).
+ */
+export function isSafeClickUrl(rawLink: string): boolean {
+  return isSafeDeepLink(rawLink);
 }
 
 export const CustomDataPayloadSchema = z

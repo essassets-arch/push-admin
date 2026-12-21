@@ -1,9 +1,9 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { NotificationType, Prisma } from '@prisma/client';
 import {
   CustomDataPayloadSchema,
   extractAndValidateTemplateVariables,
-  isSafeDeepLink,
+  isSafeClickUrl,
   isSafePublicHttpsUrl,
 } from '@ess-push/shared';
 import { AuthenticatedAdmin } from '../../common/decorators/auth.decorators';
@@ -19,12 +19,20 @@ export class TemplatesService {
   ) {}
 
   private validateTemplateContent(input: {
+    notificationType?: NotificationType;
     title: string;
     body: string;
     imageUrl?: string | null;
     deepLink?: string | null;
+    clickUrl?: string | null;
     customPayload?: Record<string, string>;
-  }): string[] {
+  }): {
+    variables: string[];
+    notificationType: NotificationType;
+    imageUrl: string | null;
+    clickUrl: string | null;
+    deepLink: string | null;
+  } {
     const titleCheck = extractAndValidateTemplateVariables(input.title);
     if (!titleCheck.valid) {
       throw new BadRequestException({ code: 'TEMPLATE_TITLE_INVALID', message: titleCheck.error });
@@ -33,16 +41,19 @@ export class TemplatesService {
     if (!bodyCheck.valid) {
       throw new BadRequestException({ code: 'TEMPLATE_BODY_INVALID', message: bodyCheck.error });
     }
-    if (input.imageUrl && !isSafePublicHttpsUrl(input.imageUrl)) {
+    const rawImage = input.imageUrl?.trim() || null;
+    const rawClick = input.clickUrl?.trim() || input.deepLink?.trim() || null;
+
+    if (rawImage && !isSafePublicHttpsUrl(rawImage)) {
       throw new BadRequestException({
         code: 'INVALID_IMAGE_URL',
         message: 'Image URL must be a valid public HTTPS URL.',
       });
     }
-    if (input.deepLink && !isSafeDeepLink(input.deepLink)) {
+    if (rawClick && !isSafeClickUrl(rawClick)) {
       throw new BadRequestException({
-        code: 'INVALID_DEEP_LINK',
-        message: 'Deep link must use an approved app scheme or HTTPS URL.',
+        code: 'INVALID_CLICK_URL',
+        message: 'Click URL / deep link must use an approved app scheme or public HTTPS URL.',
       });
     }
     if (input.customPayload) {
@@ -54,7 +65,57 @@ export class TemplatesService {
         });
       }
     }
-    return Array.from(new Set([...titleCheck.variables, ...bodyCheck.variables]));
+
+    const variables = Array.from(new Set([...titleCheck.variables, ...bodyCheck.variables]));
+
+    if (input.notificationType === NotificationType.TEXT) {
+      return { variables, notificationType: NotificationType.TEXT, imageUrl: null, clickUrl: null, deepLink: null };
+    }
+    if (input.notificationType === NotificationType.IMAGE) {
+      if (!rawImage) {
+        throw new BadRequestException({
+          code: 'IMAGE_URL_REQUIRED',
+          message: 'Promotional Image URL is required for Image templates.',
+        });
+      }
+      return { variables, notificationType: NotificationType.IMAGE, imageUrl: rawImage, clickUrl: null, deepLink: null };
+    }
+    if (input.notificationType === NotificationType.IMAGE_URL) {
+      if (!rawImage) {
+        throw new BadRequestException({
+          code: 'IMAGE_URL_REQUIRED',
+          message: 'Promotional Image URL is required for Image + Clickable URL templates.',
+        });
+      }
+      if (!rawClick) {
+        throw new BadRequestException({
+          code: 'CLICK_URL_REQUIRED',
+          message: 'Click URL or deep link is required for Image + Clickable URL templates.',
+        });
+      }
+      return {
+        variables,
+        notificationType: NotificationType.IMAGE_URL,
+        imageUrl: rawImage,
+        clickUrl: rawClick,
+        deepLink: rawClick,
+      };
+    }
+
+    const inferredType =
+      rawImage && rawClick
+        ? NotificationType.IMAGE_URL
+        : rawImage
+          ? NotificationType.IMAGE
+          : NotificationType.TEXT;
+
+    return {
+      variables,
+      notificationType: inferredType,
+      imageUrl: rawImage,
+      clickUrl: rawClick,
+      deepLink: rawClick,
+    };
   }
 
   async list(params: { page?: number; limit?: number; gameId?: string; language?: string; search?: string }) {
@@ -98,11 +159,13 @@ export class TemplatesService {
       if (!game) throw new NotFoundException({ code: 'GAME_NOT_FOUND', message: 'Associated game not found.' });
     }
 
-    const variables = this.validateTemplateContent({
+    const validated = this.validateTemplateContent({
+      notificationType: dto.notificationType,
       title: dto.title,
       body: dto.body,
       imageUrl: dto.imageUrl,
       deepLink: dto.deepLink,
+      clickUrl: dto.clickUrl,
       customPayload: dto.customPayload,
     });
 
@@ -111,12 +174,14 @@ export class TemplatesService {
         gameId: dto.gameId ?? null,
         name: dto.name.trim(),
         language: (dto.language || 'en').trim().toLowerCase(),
+        notificationType: validated.notificationType,
         title: dto.title.trim(),
         body: dto.body.trim(),
-        imageUrl: dto.imageUrl?.trim() || null,
-        deepLink: dto.deepLink?.trim() || null,
+        imageUrl: validated.imageUrl,
+        deepLink: validated.deepLink,
+        clickUrl: validated.clickUrl,
         customPayloadJson: dto.customPayload ?? {},
-        variablesSchemaJson: variables,
+        variablesSchemaJson: validated.variables,
         createdById: admin.id,
       },
     });
@@ -146,18 +211,26 @@ export class TemplatesService {
     const existing = await this.prisma.notificationTemplate.findFirst({ where: { id, deletedAt: null } });
     if (!existing) throw new NotFoundException({ code: 'TEMPLATE_NOT_FOUND', message: 'Template not found.' });
 
+    const nextType = dto.notificationType ?? existing.notificationType;
     const nextTitle = dto.title !== undefined ? dto.title.trim() : existing.title;
     const nextBody = dto.body !== undefined ? dto.body.trim() : existing.body;
     const nextImage = dto.imageUrl !== undefined ? dto.imageUrl?.trim() || null : existing.imageUrl;
-    const nextDeepLink = dto.deepLink !== undefined ? dto.deepLink?.trim() || null : existing.deepLink;
+    const nextClick =
+      dto.clickUrl !== undefined
+        ? dto.clickUrl?.trim() || null
+        : dto.deepLink !== undefined
+          ? dto.deepLink?.trim() || null
+          : existing.clickUrl ?? existing.deepLink;
     const nextPayload =
       dto.customPayload !== undefined ? dto.customPayload : (existing.customPayloadJson as Record<string, string>);
 
-    const variables = this.validateTemplateContent({
+    const validated = this.validateTemplateContent({
+      notificationType: nextType,
       title: nextTitle,
       body: nextBody,
       imageUrl: nextImage,
-      deepLink: nextDeepLink,
+      deepLink: nextClick,
+      clickUrl: nextClick,
       customPayload: nextPayload,
     });
 
@@ -167,12 +240,14 @@ export class TemplatesService {
         ...(dto.gameId !== undefined ? { gameId: dto.gameId } : {}),
         ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
         ...(dto.language !== undefined ? { language: dto.language.trim().toLowerCase() } : {}),
+        notificationType: validated.notificationType,
         title: nextTitle,
         body: nextBody,
-        imageUrl: nextImage,
-        deepLink: nextDeepLink,
+        imageUrl: validated.imageUrl,
+        deepLink: validated.deepLink,
+        clickUrl: validated.clickUrl,
         customPayloadJson: nextPayload,
-        variablesSchemaJson: variables,
+        variablesSchemaJson: validated.variables,
       },
     });
 

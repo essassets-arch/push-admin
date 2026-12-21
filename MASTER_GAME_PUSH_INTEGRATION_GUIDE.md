@@ -55,7 +55,7 @@ Every Unity Android game connects to **ONE** Firebase project, **ONE** reusable 
 | **Play Console Account** | `karanmack5356@gmail.com` (Org `5145311255474142610`) | Kept strictly as `Viewer` on GCP `403886749307` |
 | **Production Admin Panel URL** | `https://push.emperorsmartsolutions.com` | Credentials in `C:\Users\SYSTEM3\.ess-vault\push-firebase\prod-vps-admin-credentials.txt` |
 | **Production Backend API Base URL** | `https://push-api.emperorsmartsolutions.com` | `ALLOW_DEV_UNATTESTED_REGISTRATION=false`, `FCM_DRY_RUN=false` |
-| **Shared Unity UPM Package Path** | `D:\push-admin\packages\com.ess.multigame-notifications` | Package ID `com.ess.multigame-notifications` (`v1.1.0`), Namespace `ESS.MultiGameNotifications` |
+| **Shared Unity UPM Package Path** | `D:\push-admin\packages\com.ess.multigame-notifications` | Package ID `com.ess.multigame-notifications` (`v1.2.0`), Namespace `ESS.MultiGameNotifications` (supports `TEXT`, `IMAGE` BigPictureStyle, and `IMAGE_URL` Click URL / Deep Link) |
 | **Per-Game `google-services.json` Vault** | `C:\Users\SYSTEM3\.ess-vault\push-firebase\per-game\<slug>\google-services.json` | Verified single-client JSON per game |
 | **Backend Service Account Vault** | `C:\Users\SYSTEM3\.ess-vault\push-firebase\firebase-service-account.json` | **BACKEND ONLY — NEVER place in Unity, APK, AAB, frontend, or Git!** |
 

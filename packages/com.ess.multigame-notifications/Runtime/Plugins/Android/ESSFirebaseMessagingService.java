@@ -106,6 +106,17 @@ public class ESSFirebaseMessagingService extends FirebaseMessagingService {
             if ((channelId == null || channelId.trim().isEmpty()) && notification.getChannelId() != null) {
                 channelId = notification.getChannelId();
             }
+            if (notification.getImageUrl() != null) {
+                String imgStr = notification.getImageUrl().toString();
+                if (imgStr != null && !imgStr.trim().isEmpty()) {
+                    if (!data.containsKey("imageUrl")) {
+                        data.put("imageUrl", imgStr.trim());
+                    }
+                    if (!data.containsKey("image_url")) {
+                        data.put("image_url", imgStr.trim());
+                    }
+                }
+            }
         }
 
         if (title.isEmpty() && data.containsKey("title")) {
