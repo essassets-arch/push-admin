@@ -20,7 +20,9 @@ import {
   Send,
   Smartphone,
   Trash2,
+  Upload,
   Users,
+  X,
 } from 'lucide-react';
 import {
   isSafeClickUrl,
@@ -36,7 +38,7 @@ import {
   StatusBadge,
   useToast,
 } from '@/components/ui/Primitives';
-import { ApiError, apiFetch } from '@/lib/api-client';
+import { ApiError, apiFetch, apiUploadNotificationImage } from '@/lib/api-client';
 import {
   formatIstDateTime,
   formatNumber,
@@ -151,6 +153,13 @@ function SendComposerContent() {
   const [body, setBody] = useState('');
   const [imageUrl, setImageUrl] = useState('');
   const [imagePreviewStatus, setImagePreviewStatus] = useState<'idle' | 'loaded' | 'error'>('idle');
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [dragActiveImage, setDragActiveImage] = useState(false);
+  const [uploadedImageMeta, setUploadedImageMeta] = useState<{
+    name: string;
+    sizeBytes: number;
+  } | null>(null);
+  const imageFileInputRef = React.useRef<HTMLInputElement | null>(null);
   const [category, setCategory] = useState('general');
   const [clickUrl, setClickUrl] = useState('');
   const [language, setLanguage] = useState('en');
@@ -285,6 +294,62 @@ function SendComposerContent() {
   useEffect(() => {
     setImagePreviewStatus('idle');
   }, [imageUrl, notificationType]);
+
+  const handleNotificationImageFile = useCallback(
+    async (file: File | null | undefined) => {
+      if (!file) return;
+      const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+      const lowerName = file.name.toLowerCase();
+      const extLooksOk =
+        lowerName.endsWith('.jpg') ||
+        lowerName.endsWith('.jpeg') ||
+        lowerName.endsWith('.png') ||
+        lowerName.endsWith('.webp');
+      if (!allowedTypes.includes(file.type) && !extLooksOk) {
+        pushToast({
+          type: 'error',
+          title: 'Unsupported image format',
+          message: 'Please choose a JPG, PNG, or WebP image file.',
+        });
+        return;
+      }
+      if (file.size > 2 * 1024 * 1024) {
+        pushToast({
+          type: 'error',
+          title: 'Image is too large',
+          message: 'Maximum image size is 2 MB (recommended under 1 MB for fast mobile display).',
+        });
+        return;
+      }
+
+      setUploadingImage(true);
+      try {
+        const res = await apiUploadNotificationImage(file);
+        setImageUrl(res.url);
+        setUploadedImageMeta({ name: file.name, sizeBytes: res.sizeBytes });
+        setImagePreviewStatus('idle');
+        pushToast({
+          type: 'success',
+          title: 'Image uploaded',
+          message: res.recommendSmaller
+            ? 'Uploaded cleanly. Tip: images under 1 MB load fastest on mobile networks.'
+            : 'Promotional image ready and added to the live preview.',
+        });
+      } catch (err) {
+        pushToast({
+          type: 'error',
+          title: 'Upload failed',
+          message: err instanceof ApiError ? err.message : 'Could not upload promotional image.',
+        });
+      } finally {
+        setUploadingImage(false);
+        if (imageFileInputRef.current) {
+          imageFileInputRef.current.value = '';
+        }
+      }
+    },
+    [pushToast],
+  );
 
   // Live debounced audience estimate
   useEffect(() => {
@@ -1175,13 +1240,100 @@ function SendComposerContent() {
                 />
               </div>
 
-              {/* Dynamic Image URL & Click Destination Fields */}
+              {/* Dynamic Image Upload + Image URL & Click Destination Fields */}
               {showImageField && (
                 <div className="space-y-4 rounded-xl border border-[#DBEAFE] bg-[#F8FAFC] p-4">
+                  {/* Direct Image Upload Dropzone */}
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between">
+                      <label className="text-xs font-semibold text-[#0F172A]">
+                        Upload Promotional Image
+                      </label>
+                      <span className="text-[11px] text-[#64748B]">
+                        JPG, PNG, WebP · Max 2 MB
+                      </span>
+                    </div>
+
+                    <input
+                      ref={imageFileInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      className="hidden"
+                      onChange={(e) => void handleNotificationImageFile(e.target.files?.[0])}
+                    />
+
+                    <div
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setDragActiveImage(true);
+                      }}
+                      onDragLeave={() => setDragActiveImage(false)}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        setDragActiveImage(false);
+                        void handleNotificationImageFile(e.dataTransfer.files?.[0]);
+                      }}
+                      className={`flex flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-4 text-center transition-colors ${
+                        dragActiveImage
+                          ? 'border-[#1D4ED8] bg-[#EFF6FF]'
+                          : 'border-[#CBD5E1] bg-white hover:border-[#94A3B8]'
+                      }`}
+                    >
+                      <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#EFF6FF] text-[#1D4ED8]">
+                        <Upload className="h-4 w-4" />
+                      </div>
+                      <p className="mt-2 text-xs font-semibold text-[#0F172A]">
+                        {uploadingImage
+                          ? 'Uploading promotional image...'
+                          : 'Drag & drop a banner image here, or choose from your device'}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-[#64748B]">
+                        Recommended 2:1 landscape (1024 × 512 px) under 1 MB for crisp expanded notifications.
+                      </p>
+                      <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          loading={uploadingImage}
+                          onClick={() => imageFileInputRef.current?.click()}
+                        >
+                          <Upload className="h-3.5 w-3.5" />{' '}
+                          {imageUrlTrimmed ? 'Replace Image' : 'Upload Image'}
+                        </Button>
+                        {imageUrlTrimmed && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            disabled={uploadingImage}
+                            onClick={() => {
+                              setImageUrl('');
+                              setUploadedImageMeta(null);
+                              setImagePreviewStatus('idle');
+                            }}
+                          >
+                            <X className="h-3.5 w-3.5" /> Remove
+                          </Button>
+                        )}
+                      </div>
+                      {uploadedImageMeta && imageUrlTrimmed && (
+                        <p className="mt-2 text-[11px] font-medium text-[#15803D]">
+                          Uploaded: {uploadedImageMeta.name} (
+                          {(uploadedImageMeta.sizeBytes / 1024).toFixed(0)} KB)
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Or Paste External HTTPS Image URL */}
                   <div>
                     <div className="mb-1 flex items-center justify-between">
                       <label className="text-xs font-semibold text-[#0F172A]">
-                        Promotional Image URL *
+                        Promotional Image URL *{' '}
+                        <span className="font-normal text-[#64748B]">
+                          (auto-filled on upload, or paste any public HTTPS link)
+                        </span>
                       </label>
                       {imageUrlTrimmed && (
                         <span
@@ -1196,7 +1348,10 @@ function SendComposerContent() {
                     <input
                       type="url"
                       value={imageUrl}
-                      onChange={(e) => setImageUrl(e.target.value)}
+                      onChange={(e) => {
+                        setImageUrl(e.target.value);
+                        setUploadedImageMeta(null);
+                      }}
                       placeholder="https://cdn.emperorsmartsolutions.com/banners/weekend-offer.jpg"
                       className={`h-9 w-full rounded-lg border bg-white px-3 text-sm ${
                         imageUrlTrimmed && !imageUrlIsValidHttps
@@ -1204,9 +1359,6 @@ function SendComposerContent() {
                           : 'border-[#CBD5E1]'
                       }`}
                     />
-                    <p className="mt-1 text-[11px] text-[#64748B]">
-                      Recommended: landscape 2:1 JPG or PNG (1024 × 512 px, under 1 MB) hosted on a public HTTPS link.
-                    </p>
                   </div>
 
                   {showClickUrlField && (

@@ -112,3 +112,59 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
 
   return data as T;
 }
+
+export interface UploadedImageResponse {
+  url: string;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  recommendSmaller: boolean;
+}
+
+export async function apiUploadNotificationImage(
+  file: File,
+  skipAuthRetry = false,
+): Promise<UploadedImageResponse> {
+  const headers: Record<string, string> = {
+    'Content-Type': file.type || 'application/octet-stream',
+  };
+  const csrf = readCookie('ess_push_csrf');
+  if (csrf) {
+    headers['X-CSRF-Token'] = csrf;
+  }
+
+  const res = await fetch('/api/v1/media/notification-images', {
+    method: 'POST',
+    credentials: 'include',
+    headers,
+    body: file,
+  });
+
+  if (res.status === 401 && !skipAuthRetry) {
+    const refreshed = await attemptSessionRefresh();
+    if (refreshed) {
+      return apiUploadNotificationImage(file, true);
+    }
+    if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
+      window.location.href = `/login?next=${encodeURIComponent(window.location.pathname)}`;
+    }
+  }
+
+  const contentType = res.headers.get('content-type') || '';
+  const data = contentType.includes('application/json')
+    ? await res.json().catch(() => null)
+    : await res.text().catch(() => null);
+
+  if (!res.ok) {
+    const errObj = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
+    const message =
+      typeof errObj.message === 'string' && errObj.message.trim()
+        ? errObj.message
+        : `Image upload failed (${res.status}).`;
+    const code = typeof errObj.code === 'string' ? errObj.code : 'UPLOAD_FAILED';
+    const requestId = typeof errObj.requestId === 'string' ? errObj.requestId : undefined;
+    throw new ApiError(res.status, code, message, requestId);
+  }
+
+  return data as UploadedImageResponse;
+}

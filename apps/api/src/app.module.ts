@@ -17,6 +17,7 @@ import { FirebaseModule } from './modules/firebase/firebase.module';
 import { GamesModule } from './modules/games/games.module';
 import { HealthModule } from './modules/health/health.module';
 import { InstallationsModule } from './modules/installations/installations.module';
+import { MediaModule } from './modules/media/media.module';
 import { SchedulesModule } from './modules/schedules/schedules.module';
 import { TargetingModule } from './modules/targeting/targeting.module';
 import { TemplatesModule } from './modules/templates/templates.module';
@@ -39,6 +40,7 @@ import { TemplatesModule } from './modules/templates/templates.module';
     EventsModule,
     AnalyticsModule,
     AdminsModule,
+    MediaModule,
     HealthModule,
   ],
   providers: [

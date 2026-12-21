@@ -33,7 +33,7 @@ D:\push-admin\
 │   │   ├── prisma/                                # schema.prisma + additive SQL migrations + seed.ts
 │   │   └── src/
 │   │       ├── common/                            # Guards, RBAC, RateLimiter, ExceptionFilter, Pino redacted logger, HMAC verifier
-│   │       └── modules/                           # auth, games, firebase, installations, campaigns, targeting, schedules, delivery, templates, events, analytics, admins, audit, health
+│   │       └── modules/                           # auth, games, firebase, installations, campaigns, targeting, schedules, delivery, templates, events, analytics, admins, audit, media, health
 │   └── admin/                                     # Next.js App Router Admin Panel (Tailwind CSS + Server-Protected Cookies)
 │       └── src/
 │           ├── app/(auth)/                        # /login

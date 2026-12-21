@@ -1,7 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import request from 'supertest';
 import { RedisService } from '../src/common/redis/redis.service';
+import { MediaService } from '../src/modules/media/media.service';
 import {
   createTestApp,
   loginAdmin,
@@ -18,6 +21,7 @@ describe('05 — Notification Types (TEXT, IMAGE, IMAGE_URL), Validation & Speci
   const cleanupCampaignIds: string[] = [];
   const cleanupTemplateIds: string[] = [];
   const cleanupInstallationIds: string[] = [];
+  const cleanupMediaFiles: string[] = [];
 
   let gameA!: { id: string; slug: string; packageId: string; keyId: string; rawSecret: string };
   let gameB!: { id: string; slug: string; packageId: string; keyId: string; rawSecret: string };
@@ -123,6 +127,12 @@ describe('05 — Notification Types (TEXT, IMAGE, IMAGE_URL), Validation & Speci
       await ctx.prisma.deviceInstallation.deleteMany({
         where: { id: { in: cleanupInstallationIds } },
       });
+    }
+    if (cleanupMediaFiles.length > 0) {
+      const uploadDir = ctx.app.get(MediaService).getUploadDir();
+      for (const fname of cleanupMediaFiles) {
+        await fs.rm(path.join(uploadDir, fname), { force: true }).catch(() => undefined);
+      }
     }
     await ctx.app.close();
   });
@@ -381,5 +391,61 @@ describe('05 — Notification Types (TEXT, IMAGE, IMAGE_URL), Validation & Speci
     cleanupTemplateIds.push(tplRes.body.template.id);
     expect(tplRes.body.template.notificationType).toBe('IMAGE_URL');
     expect(tplRes.body.template.clickUrl).toBe('essgame://events/weekend');
+  });
+
+  it('uploads real PNG images securely with magic-byte validation, rejects spoofed SVG/HTML and unauth uploads, and serves publicly with safe headers', async () => {
+    const sess = await loginAdmin(ctx.app, superAdminEmail, superAdminPass);
+
+    // 1x1 valid PNG bytes
+    const validPng = Buffer.from(
+      '89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de0000000c4944415408d763f8cfc000000301010018dd8db00000000049454e44ae426082',
+      'hex',
+    );
+
+    // Unauthenticated upload blocked with 401
+    await request(ctx.app.getHttpServer())
+      .post('/api/v1/media/notification-images')
+      .set('Content-Type', 'image/png')
+      .send(validPng)
+      .expect(401);
+
+    // Spoofed SVG disguised as image/png rejected by magic-byte check with 400
+    const spoofedSvg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+    const badRes = await request(ctx.app.getHttpServer())
+      .post('/api/v1/media/notification-images')
+      .set('Cookie', sess.cookieHeader)
+      .set('X-CSRF-Token', sess.csrfToken)
+      .set('Content-Type', 'image/png')
+      .send(spoofedSvg)
+      .expect(400);
+    expect(badRes.body.code).toBe('INVALID_IMAGE_FILE');
+
+    // Valid PNG upload succeeds and returns servable URL
+    const okRes = await request(ctx.app.getHttpServer())
+      .post('/api/v1/media/notification-images')
+      .set('Cookie', sess.cookieHeader)
+      .set('X-CSRF-Token', sess.csrfToken)
+      .set('Content-Type', 'image/png')
+      .send(validPng)
+      .expect(201);
+    expect(okRes.body.filename).toMatch(/^[0-9a-f-]{36}\.png$/);
+    expect(okRes.body.mimeType).toBe('image/png');
+    expect(okRes.body.sizeBytes).toBe(validPng.length);
+    expect(okRes.body.url).toContain(`/api/v1/media/notification-images/${okRes.body.filename}`);
+    cleanupMediaFiles.push(okRes.body.filename);
+
+    // Public GET serves uploaded PNG without auth cookies and with safe security headers
+    const serveRes = await request(ctx.app.getHttpServer())
+      .get(`/api/v1/media/notification-images/${okRes.body.filename}`)
+      .expect(200);
+    expect(serveRes.headers['content-type']).toContain('image/png');
+    expect(serveRes.headers['x-content-type-options']).toBe('nosniff');
+    expect(serveRes.headers['cross-origin-resource-policy']).toBe('cross-origin');
+    expect(Buffer.compare(Buffer.from(serveRes.body), validPng)).toBe(0);
+
+    // Path traversal / invalid filename blocked cleanly
+    await request(ctx.app.getHttpServer())
+      .get('/api/v1/media/notification-images/..%2Fpackage.json')
+      .expect(400);
   });
 });

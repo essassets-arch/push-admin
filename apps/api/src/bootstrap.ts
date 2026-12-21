@@ -20,6 +20,15 @@ export function configureNestApp(app: INestApplication): void {
 
   app.use(cookieParser());
 
+  // Route-scoped raw binary parser (2 MB cap) strictly for authenticated promotional image uploads
+  app.use(
+    '/api/v1/media/notification-images',
+    express.raw({
+      type: ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'application/octet-stream'],
+      limit: '2mb',
+    }),
+  );
+
   // Enforce strict payload size cap (256kb) while preserving rawBody for Unity HMAC signature verification
   app.use(
     express.json({

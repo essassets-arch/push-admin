@@ -73,8 +73,11 @@ services:
       HOST: 0.0.0.0
       PORT: 4400
       FIREBASE_SERVICE_ACCOUNT_PATH: /run/secrets/firebase-service-account.json
+      MEDIA_UPLOAD_DIR: /app/uploads/notification-images
+      PUBLIC_MEDIA_BASE_URL: https://push-api.emperorsmartsolutions.com
     volumes:
       - ./secrets/firebase-service-account.json:/run/secrets/firebase-service-account.json:ro
+      - ess_push_media_data:/app/uploads
     ports:
       # Strictly loopback only — never directly exposed to 0.0.0.0
       - "127.0.0.1:4400:4400"
@@ -144,3 +147,5 @@ volumes:
     name: ess_push_pg_data
   ess_push_redis_data:
     name: ess_push_redis_data
+  ess_push_media_data:
+    name: ess_push_media_data

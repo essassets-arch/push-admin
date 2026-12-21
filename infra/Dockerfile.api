@@ -42,6 +42,8 @@ COPY --from=builder --chown=node:node /app/apps/api/node_modules ./apps/api/node
 COPY --from=builder --chown=node:node /app/apps/api/dist ./apps/api/dist
 COPY --from=builder --chown=node:node /app/apps/api/prisma ./apps/api/prisma
 
+RUN mkdir -p /app/uploads/notification-images && chown -R node:node /app/uploads
+
 USER node
 EXPOSE 4400
 

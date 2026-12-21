@@ -25,6 +25,7 @@ secrets/
 
 # Logs & OS
 logs/
+uploads/
 *.log
 .DS_Store
 Thumbs.db

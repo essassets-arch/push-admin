@@ -35,6 +35,8 @@ const EnvSchema = z.object({
     .transform((v) => v === 'true'),
   DEV_ATTESTATION_TOKEN: z.string().optional().default(''),
   INSTALLATION_CREDENTIAL_TTL_SEC: z.coerce.number().int().min(300).max(604800).default(86400),
+  MEDIA_UPLOAD_DIR: z.string().optional().default(''),
+  PUBLIC_MEDIA_BASE_URL: z.string().optional().default(''),
 });
 
 export type AppEnv = z.infer<typeof EnvSchema>;

@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Edit3, FileText, Plus, Search, Send, Trash2 } from 'lucide-react';
+import { Edit3, FileText, Plus, Search, Send, Trash2, Upload } from 'lucide-react';
 import { extractAndValidateTemplateVariables } from '@ess-push/shared';
 import { useAuth } from '@/components/auth/AuthContext';
 import {
@@ -17,7 +17,7 @@ import {
   TableSkeleton,
   useToast,
 } from '@/components/ui/Primitives';
-import { ApiError, apiFetch } from '@/lib/api-client';
+import { ApiError, apiFetch, apiUploadNotificationImage } from '@/lib/api-client';
 import { formatIstDateTime, humanStatusLabel, languageLabel } from '@/lib/format';
 import type { GameListItem, NotificationType, PaginationMeta, TemplateItem } from '@/lib/types';
 
@@ -57,6 +57,8 @@ export default function TemplatesPage() {
   const [formBody, setFormBody] = useState('');
   const [formImageUrl, setFormImageUrl] = useState('');
   const [formDeepLink, setFormDeepLink] = useState('');
+  const [uploadingTemplateImage, setUploadingTemplateImage] = useState(false);
+  const templateFileRef = React.useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     apiFetch<{ items: GameListItem[] }>('/games?limit=100')
@@ -504,9 +506,53 @@ export default function TemplatesPage() {
           {(formNotificationType === 'IMAGE' || formNotificationType === 'IMAGE_URL') && (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className={formNotificationType === 'IMAGE' ? 'sm:col-span-2' : ''}>
-                <label className="mb-1 block text-xs font-semibold text-[#334155]">
-                  Promotional Image URL * (HTTPS)
-                </label>
+                <div className="mb-1 flex items-center justify-between">
+                  <label className="text-xs font-semibold text-[#334155]">
+                    Promotional Image URL * (HTTPS)
+                  </label>
+                  <input
+                    ref={templateFileRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      if (!f) return;
+                      if (f.size > 2 * 1024 * 1024) {
+                        pushToast({
+                          type: 'error',
+                          title: 'Image too large',
+                          message: 'Maximum size is 2 MB.',
+                        });
+                        return;
+                      }
+                      setUploadingTemplateImage(true);
+                      try {
+                        const res = await apiUploadNotificationImage(f);
+                        setFormImageUrl(res.url);
+                        pushToast({ type: 'success', title: 'Image uploaded' });
+                      } catch (err) {
+                        pushToast({
+                          type: 'error',
+                          title: 'Upload failed',
+                          message: err instanceof ApiError ? err.message : 'Could not upload image.',
+                        });
+                      } finally {
+                        setUploadingTemplateImage(false);
+                        if (templateFileRef.current) templateFileRef.current.value = '';
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    disabled={uploadingTemplateImage}
+                    onClick={() => templateFileRef.current?.click()}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1D4ED8] hover:underline cursor-pointer"
+                  >
+                    <Upload className="h-3 w-3" />
+                    {uploadingTemplateImage ? 'Uploading...' : 'Upload Image'}
+                  </button>
+                </div>
                 <input
                   required
                   type="url"
