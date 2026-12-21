@@ -1,0 +1,36 @@
+# ProGuard / R8 keep rules for ESS.MultiGameNotifications
+# Add to custom proguard-user.txt when minifyRelease = true (e.g., FLIPORA or release builds).
+
+# Preserve native Android bridge invoked from Unity C# AndroidJavaClass JNI reflection
+-keep class com.ess.notifications.ESSAndroidNotificationBridge {
+    public static *;
+}
+
+# Preserve FirebaseMessagingService subclass and FID/token lifecycle callbacks
+-keep class com.ess.notifications.ESSFirebaseMessagingService {
+    public *;
+}
+
+# Preserve FirebaseMessaging.register() method when invoked reflectively in FID mode
+-keepclassmembers class com.google.firebase.messaging.FirebaseMessaging {
+    public *** register();
+    public *** getToken();
+}
+
+# Preserve Firebase App Check Play Integrity classes invoked reflectively by ESSAndroidNotificationBridge
+-keep class com.google.firebase.appcheck.FirebaseAppCheck {
+    public static *** getInstance();
+    public *** installAppCheckProviderFactory(com.google.firebase.appcheck.AppCheckProviderFactory);
+    public *** getAppCheckToken(boolean);
+}
+-keep class com.google.firebase.appcheck.AppCheckToken {
+    public *** getToken();
+    public long getExpireTimeMillis();
+}
+-keep class com.google.firebase.appcheck.AppCheckProviderFactory { *; }
+-keep class com.google.firebase.appcheck.playintegrity.PlayIntegrityAppCheckProviderFactory {
+    public static *** getInstance();
+}
+-keep class com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory {
+    public static *** getInstance();
+}

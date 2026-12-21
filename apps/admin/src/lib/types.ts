@@ -1,0 +1,451 @@
+import type { AdminRoleCode, PermissionCode } from '@ess-push/shared';
+
+export interface AdminProfile {
+  id: string;
+  email: string;
+  fullName: string;
+  role: AdminRoleCode;
+  permissions: PermissionCode[];
+}
+
+export interface PaginationMeta {
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+}
+
+export interface GameFirebaseLinkSummary {
+  id: string;
+  isPrimary: boolean;
+  firebaseAndroidApp: {
+    id: string;
+    firebaseAppId: string;
+    packageName: string;
+    displayName: string;
+    active: boolean;
+    firebaseProject: {
+      id: string;
+      projectId: string;
+      projectNumber: string;
+      displayName: string;
+    };
+  };
+}
+
+export interface GameListItem {
+  id: string;
+  slug: string;
+  name: string;
+  packageId: string;
+  platform: 'ANDROID' | 'IOS';
+  currentVersion: string;
+  targetingEnabled: boolean;
+  status: 'ACTIVE' | 'PAUSED' | 'DRAFT' | 'ARCHIVED';
+  defaultChannelId: string;
+  deepLinkScheme: string | null;
+  lastActivityAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  firebaseProjectId: string | null;
+  firebaseAppId: string | null;
+  registeredInstallations: number;
+  activeTokens: number;
+  totalInstallations?: number;
+  activeTokenCount?: number;
+}
+
+export interface GameDetailResponse {
+  game: {
+    id: string;
+    slug: string;
+    name: string;
+    packageId: string;
+    platform: 'ANDROID' | 'IOS';
+    currentVersion: string;
+    targetingEnabled: boolean;
+    status: 'ACTIVE' | 'PAUSED' | 'DRAFT' | 'ARCHIVED';
+    defaultChannelId: string;
+    deepLinkScheme: string | null;
+    lastActivityAt: string | null;
+    createdAt: string;
+    updatedAt: string;
+    firebaseLinks: GameFirebaseLinkSummary[];
+    sdkKeys: Array<{
+      id: string;
+      keyId: string;
+      keyVersion: number;
+      status: 'ACTIVE' | 'ROTATING' | 'REVOKED';
+      expiresAt: string | null;
+      lastUsedAt: string | null;
+      createdAt: string;
+    }>;
+  };
+  statistics: {
+    gameId: string;
+    totalInstallations: number;
+    activeTokens: number;
+    staleTokens: number;
+    invalidTokens: number;
+    permissionGranted: number;
+    campaignsTargetingGame: number;
+    deliveries: {
+      submitted: number;
+      fcmAccepted: number;
+      failedPermanent: number;
+      failedTransient: number;
+      fcmAcceptanceRatePct: number;
+    };
+    telemetry: {
+      received: number;
+      displayed: number;
+      opened: number;
+      actionClicked: number;
+      openRateVsFcmAcceptedPct: number;
+    };
+  };
+}
+
+export interface InstallationItem {
+  id: string;
+  gameId: string;
+  installationUuid: string;
+  platform: 'ANDROID' | 'IOS';
+  appVersion: string;
+  sdkVersion?: string;
+  osVersion: string | null;
+  deviceModel: string | null;
+  locale: string;
+  timezone: string;
+  countryCode: string | null;
+  identifierType?: 'FID' | 'FCM_TOKEN';
+  fcmTokenMasked: string;
+  tokenStatus: 'VALID' | 'STALE' | 'INVALID' | 'UNREGISTERED';
+  permissionStatus: 'GRANTED' | 'DENIED' | 'NOT_DETERMINED' | 'UNKNOWN';
+  attestationStatus?:
+    | 'UNVERIFIED'
+    | 'DEV_BYPASS'
+    | 'APP_CHECK_VERIFIED'
+    | 'PLAY_INTEGRITY_VERIFIED'
+    | 'HMAC_VERIFIED'
+    | 'FAILED';
+  attestationVerifiedAt?: string | null;
+  status: 'ACTIVE' | 'DISABLED' | 'REVOKED';
+  lastTokenUpdatedAt: string;
+  lastHeartbeatAt: string | null;
+  lastActivityAt: string;
+  createdAt: string;
+  game: {
+    id: string;
+    slug: string;
+    name: string;
+    packageId: string;
+  };
+  isDuplicateToken?: boolean;
+}
+
+export interface InstallationDetailResponse {
+  installation: InstallationItem & {
+    firebaseAndroidApp: {
+      id: string;
+      firebaseAppId: string;
+      packageName: string;
+    };
+    topicSubscriptions: Array<{
+      id: string;
+      topicName: string;
+      subscribed: boolean;
+      syncedAt: string;
+    }>;
+  };
+  recentDeliveries: Array<{
+    id: string;
+    campaignId: string;
+    status: string;
+    errorCode: string | null;
+    sentAt: string | null;
+    createdAt: string;
+    campaign: { id: string; name: string; title: string };
+  }>;
+}
+
+export interface CampaignTargetSummary {
+  id: string;
+  gameId: string;
+  topicName: string | null;
+  estimatedInstallations: number;
+  game: {
+    id: string;
+    name: string;
+    slug: string;
+    packageId: string;
+    targetingEnabled?: boolean;
+  };
+}
+
+export interface CampaignListItem {
+  id: string;
+  name: string;
+  title: string;
+  body: string;
+  imageUrl: string | null;
+  category: string;
+  deepLink: string | null;
+  customDataJson: Record<string, string>;
+  language: string;
+  priority: 'NORMAL' | 'HIGH';
+  targetMode: 'ALL_GAMES' | 'SINGLE_GAME' | 'SELECTED_GAMES' | 'TOPIC' | 'SEGMENT';
+  status:
+    | 'DRAFT'
+    | 'SCHEDULED'
+    | 'QUEUED'
+    | 'PROCESSING'
+    | 'COMPLETED'
+    | 'PARTIALLY_FAILED'
+    | 'FAILED'
+    | 'CANCELLED';
+  estimatedTargetCount: number;
+  submittedCount: number;
+  fcmAcceptedCount: number;
+  failedCount: number;
+  submittedAt: string | null;
+  completedAt: string | null;
+  cancelledAt: string | null;
+  createdAt: string;
+  targets: CampaignTargetSummary[];
+  schedule: {
+    id: string;
+    scheduledForUtc: string;
+    displayTimezone: string;
+    status: string;
+  } | null;
+  createdBy: { id: string; fullName: string; email: string } | null;
+  telemetry: {
+    received: number;
+    displayed: number;
+    opened: number;
+    actionClicked: number;
+  };
+}
+
+export interface CampaignDetailResponse extends CampaignListItem {
+  deliveriesByStatus: Record<string, number>;
+  template: { id: string; name: string; language: string } | null;
+}
+
+export interface DeliveryRowItem {
+  id: string;
+  deliveryKey: string;
+  deliveryChannel: 'TOKEN' | 'TOPIC';
+  topicName: string | null;
+  fcmMessageId: string | null;
+  status: string;
+  errorCode: string | null;
+  errorMessage: string | null;
+  attemptCount: number;
+  retryOfDeliveryId: string | null;
+  sentAt: string | null;
+  createdAt: string;
+  game: { id: string; name: string; slug: string; packageId: string };
+  installation: {
+    id: string;
+    installationUuid: string;
+    appVersion: string;
+    fcmTokenMasked: string;
+    tokenStatus: string;
+    status: string;
+  } | null;
+}
+
+export interface TargetEstimateResponse {
+  targetMode: string;
+  totalEstimatedInstallations: number;
+  affectedGames: Array<{
+    gameId: string;
+    slug: string;
+    name: string;
+    packageId: string;
+    topicName: string | null;
+    estimatedInstallations: number;
+  }>;
+}
+
+export interface ScheduleListItem {
+  id: string;
+  campaignId: string;
+  scheduledForUtc: string;
+  displayTimezone: string;
+  status: 'SCHEDULED' | 'ENQUEUED' | 'EXECUTED' | 'CANCELLED' | 'FAILED';
+  executedAt: string | null;
+  cancelledAt: string | null;
+  createdAt: string;
+  campaign: {
+    id: string;
+    name: string;
+    title: string;
+    body: string;
+    status: string;
+    targetMode: string;
+    estimatedTargetCount: number;
+    targets: Array<{
+      game: { id: string; name: string; slug: string; packageId: string };
+    }>;
+    createdBy?: { id: string; fullName: string; email: string } | null;
+  };
+}
+
+export interface TemplateItem {
+  id: string;
+  gameId: string | null;
+  name: string;
+  language: string;
+  title: string;
+  body: string;
+  imageUrl: string | null;
+  deepLink: string | null;
+  customPayloadJson: Record<string, string>;
+  variablesSchemaJson: string[];
+  createdAt: string;
+  updatedAt: string;
+  game: { id: string; name: string; slug: string } | null;
+}
+
+export interface OverviewAnalyticsResponse {
+  range: { preset: string; from: string; to: string; displayTimezone: string };
+  summary: {
+    totalGames: number;
+    activeGames: number;
+    targetingEnabledGames: number;
+    totalInstallations: number;
+    activeInstallations: number;
+    totalCampaigns: number;
+    scheduledCampaigns: number;
+    messagesSubmitted: number;
+    fcmAccepted: number;
+    failedSends: number;
+    failedPermanent: number;
+    failedTransient: number;
+    deliveryTelemetryReceived: number;
+    notificationsDisplayed: number;
+    notificationsOpened: number;
+    notificationActionsClicked: number;
+  };
+  rates: {
+    fcmAcceptanceRatePct: number | null;
+    openRateVsFcmAcceptedPct: number | null;
+    openRateVsDisplayedPct: number | null;
+  };
+  metricDefinitions: Record<string, string>;
+  dailySeries: Array<{
+    day: string;
+    submitted: number;
+    fcmAccepted: number;
+    failed: number;
+    received: number;
+    displayed: number;
+    opened: number;
+  }>;
+  recentCampaigns: Array<{
+    id: string;
+    name: string;
+    title: string;
+    status: string;
+    targetMode: string;
+    submittedCount: number;
+    fcmAcceptedCount: number;
+    failedCount: number;
+    createdAt: string;
+    submittedAt: string | null;
+    targets: Array<{ game: { id: string; name: string; slug: string } }>;
+    schedule: { scheduledForUtc: string; displayTimezone: string; status: string } | null;
+  }>;
+}
+
+export interface GameAnalyticsRow {
+  id: string;
+  slug: string;
+  name: string;
+  packageId: string;
+  status: string;
+  targetingEnabled: boolean;
+  currentVersion: string;
+  lastActivityAt: string | null;
+  totalInstallations: number;
+  activeValidTokens: number;
+  messagesSubmitted: number;
+  fcmAccepted: number;
+  failedSends: number;
+  failedPermanent: number;
+  failedTransient: number;
+  deliveryTelemetryReceived: number;
+  notificationsDisplayed: number;
+  notificationsOpened: number;
+  rates: {
+    fcmAcceptanceRatePct: number | null;
+    openRateVsFcmAcceptedPct: number | null;
+    openRateVsDisplayedPct: number | null;
+  };
+}
+
+export interface AdminAccountItem {
+  id: string;
+  email: string;
+  fullName: string;
+  status: 'ACTIVE' | 'DISABLED' | 'LOCKED';
+  failedLoginCount: number;
+  lockedUntil: string | null;
+  lastLoginAt: string | null;
+  createdAt: string;
+  role: {
+    id: string;
+    code: AdminRoleCode;
+    name: string;
+    description: string;
+  };
+}
+
+export interface AuditLogItem {
+  id: string;
+  actorEmail: string;
+  actorRole: string;
+  action: string;
+  resourceType: string;
+  resourceId: string;
+  beforeJson: unknown;
+  afterJson: unknown;
+  createdAt: string;
+}
+
+export interface FirebaseProjectsResponse {
+  runtimeStatus: {
+    initialized: boolean;
+    dryRun: boolean;
+    projectId: string;
+    initError: string | null;
+  };
+  projects: Array<{
+    id: string;
+    projectId: string;
+    projectNumber: string;
+    displayName: string;
+    fcmSenderId: string;
+    isDefault: boolean;
+    active: boolean;
+    androidApps: Array<{
+      id: string;
+      firebaseAppId: string;
+      packageName: string;
+      displayName: string;
+      active: boolean;
+      gameLinks: Array<{
+        game: {
+          id: string;
+          slug: string;
+          name: string;
+          status: string;
+          targetingEnabled: boolean;
+        };
+      }>;
+    }>;
+  }>;
+}

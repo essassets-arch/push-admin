@@ -1,0 +1,30 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+.next/
+out/
+coverage/
+*.tsbuildinfo
+
+# Environment & Secrets (NEVER commit!)
+.env
+.env.*
+**/.env
+**/.env.*
+*.jks
+*.keystore
+*.p8
+*.p12
+*firebase-adminsdk*.json
+firebase-service-account.json
+google-services*.json
+secrets/
+
+# Logs & OS
+logs/
+*.log
+.DS_Store
+Thumbs.db

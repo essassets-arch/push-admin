@@ -1,0 +1,19 @@
+{
+  "name": "ess-push-notification-center",
+  "version": "1.0.0",
+  "private": true,
+  "packageManager": "pnpm@12.11.2",
+  "scripts": {
+    "dev:api": "pnpm --filter @ess-push/api dev",
+    "dev:admin": "pnpm --filter @ess-push/admin dev",
+    "build": "pnpm --filter @ess-push/shared build && pnpm --filter @ess-push/api build && pnpm --filter @ess-push/admin build",
+    "typecheck": "pnpm --filter @ess-push/shared typecheck && pnpm --filter @ess-push/api typecheck && pnpm --filter @ess-push/admin typecheck",
+    "test": "pnpm --filter @ess-push/shared test && pnpm --filter @ess-push/api test",
+    "prisma:generate": "pnpm --filter @ess-push/api prisma:generate",
+    "prisma:migrate": "pnpm --filter @ess-push/api prisma:migrate",
+    "prisma:seed": "pnpm --filter @ess-push/api prisma:seed"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.2"
+  }
+}

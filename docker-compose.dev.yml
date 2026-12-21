@@ -1,0 +1,25 @@
+# Local development Redis 8 (BullMQ-safe: noeviction + AOF persistence)
+# Isolated on 127.0.0.1:6385 so it never collides with other ESS local stacks (6379/6380/6382).
+services:
+  ess-push-redis:
+    image: redis:8-alpine
+    container_name: ess-push-local-redis
+    restart: unless-stopped
+    command: >
+      redis-server
+      --appendonly yes
+      --maxmemory 256mb
+      --maxmemory-policy noeviction
+      --save 60 100
+    ports:
+      - "127.0.0.1:6385:6379"
+    volumes:
+      - ess_push_local_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  ess_push_local_redis_data:

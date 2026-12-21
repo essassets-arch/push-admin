@@ -1,0 +1,448 @@
+using System;
+using System.Collections.Concurrent;
+using System.Threading;
+using System.Threading.Tasks;
+using ESS.MultiGameNotifications.Handlers;
+using ESS.MultiGameNotifications.Models;
+using ESS.MultiGameNotifications.Networking;
+using ESS.MultiGameNotifications.Utilities;
+using UnityEngine;
+
+namespace ESS.MultiGameNotifications.Core
+{
+    /// <summary>
+    /// Primary entry point for ESS.MultiGameNotifications.
+    /// Drop onto a bootstrap object or call ESSNotificationManager.Initialize(settings) once at startup.
+    /// Marshals native Android callbacks safely onto the Unity main thread and never blocks gameplay.
+    /// </summary>
+    public sealed class ESSNotificationManager : MonoBehaviour
+    {
+        public const string DefaultGameObjectName = "ESSNotificationManager";
+
+        private static ESSNotificationManager _instance;
+        public static ESSNotificationManager Instance => _instance;
+
+        [SerializeField]
+        private ESSNotificationSettings settings;
+
+        [SerializeField]
+        private bool autoInitializeOnStart = true;
+
+        private readonly ConcurrentQueue<Action> _mainThreadQueue = new ConcurrentQueue<Action>();
+        private CancellationTokenSource _cts;
+
+        private ESSFirebaseService _firebaseService;
+        private IESSPushProvider _provider;
+        private ESSAndroidAppCheckAttestationProvider _nativeAppCheckProvider;
+        private string _activeAttestationName = "None";
+        private ESSNotificationApiClient _apiClient;
+        private ESSInstallationRegistrar _registrar;
+        private ESSNotificationInitializer _initializer;
+        private ESSForegroundNotificationHandler _foregroundHandler;
+        private ESSNotificationOpenHandler _openHandler;
+        private ESSNotificationPermissionState _lastObservedPermission = ESSNotificationPermissionState.Unknown;
+
+        public event Action<ESSProviderRegistration> OnRegistrationUpdated;
+        public event Action<ESSNotificationResult> OnRegistrationFailed;
+        public event Action<ESSNotificationPayload> OnForegroundNotification;
+        public event Action<ESSNotificationPayload> OnNotificationOpened;
+        public event Action<string, ESSNotificationPayload> OnDeepLinkRequested;
+        public event Action<ESSNotificationPermissionState> OnPermissionChanged;
+
+        public bool IsInitialized => _initializer != null && _initializer.IsInitialized;
+
+        public static ESSNotificationManager EnsureInstance(
+            ESSNotificationSettings config = null,
+            bool autoInitialize = true)
+        {
+            if (_instance != null)
+            {
+                if (config != null && _instance.settings == null)
+                {
+                    _instance.settings = config;
+                }
+                return _instance;
+            }
+
+            var go = new GameObject(DefaultGameObjectName);
+            DontDestroyOnLoad(go);
+            _instance = go.AddComponent<ESSNotificationManager>();
+            _instance.autoInitializeOnStart = autoInitialize;
+            _instance.settings = config;
+            return _instance;
+        }
+
+        private void Awake()
+        {
+            if (_instance != null && _instance != this)
+            {
+                Destroy(gameObject);
+                return;
+            }
+
+            _instance = this;
+            gameObject.name = DefaultGameObjectName;
+            DontDestroyOnLoad(gameObject);
+            _cts = new CancellationTokenSource();
+        }
+
+        private void Start()
+        {
+            if (!autoInitializeOnStart)
+            {
+                return;
+            }
+
+            if (settings == null)
+            {
+                settings = Resources.Load<ESSNotificationSettings>("ESSNotificationSettings");
+            }
+
+            if (settings != null)
+            {
+                _ = InitializeAsync(settings);
+            }
+            else
+            {
+                ESSNotificationLogger.Warn("ESSNotificationSettings asset not found in Resources; call InitializeAsync(settings) explicitly.");
+            }
+        }
+
+        private void Update()
+        {
+            while (_mainThreadQueue.TryDequeue(out Action action))
+            {
+                try
+                {
+                    action?.Invoke();
+                }
+                catch (Exception ex)
+                {
+                    ESSNotificationLogger.Error($"Notification callback error: {ex.Message}");
+                }
+            }
+        }
+
+        private void OnApplicationPause(bool pauseStatus)
+        {
+            if (!pauseStatus && IsInitialized)
+            {
+                // On resume: detect OS permission changes (e.g., after Android 13+ prompt or Settings toggle)
+                ESSNotificationPermissionState currentPerm = GetPermissionState();
+                if (currentPerm != _lastObservedPermission)
+                {
+                    _lastObservedPermission = currentPerm;
+                    HandleProviderPermissionChanged(currentPerm);
+                }
+
+                // Check for any notification tap intent and flush pending offline registrations
+                _provider?.PollPendingLaunchNotification();
+                _ = _registrar?.FlushPendingRegistrationAsync(_cts.Token);
+            }
+        }
+
+        private void OnDestroy()
+        {
+            if (_instance == this)
+            {
+                _instance = null;
+            }
+
+            _cts?.Cancel();
+            _cts?.Dispose();
+            if (_provider != null)
+            {
+                _provider.RegistrationUpdated -= HandleProviderRegistrationUpdated;
+                _provider.RegistrationRevoked -= HandleProviderRegistrationRevoked;
+                _provider.MessageReceived -= HandleProviderMessageReceived;
+                _provider.PermissionChanged -= HandleProviderPermissionChanged;
+                _provider.Dispose();
+            }
+        }
+
+        public async Task<ESSNotificationResult> InitializeAsync(
+            ESSNotificationSettings config,
+            IESSAttestationProvider attestationProvider = null,
+            IESSPushProvider customProviderOverride = null,
+            IESSNotificationHttpTransport customTransportOverride = null)
+        {
+            if (config == null)
+            {
+                return ESSNotificationResult.Fail("SETTINGS_NULL", "ESSNotificationSettings is required.");
+            }
+
+            settings = config;
+            ESSNotificationLogger.DebugLoggingEnabled = settings.EnableDebugLogging;
+
+            _firebaseService = new ESSFirebaseService();
+            _provider = _firebaseService.ResolveProvider(settings, customProviderOverride);
+
+            IESSAttestationProvider effectiveAttestation = attestationProvider;
+            _nativeAppCheckProvider = null;
+
+            if (effectiveAttestation == null && settings.EnablePlayIntegrityAppCheck)
+            {
+                _nativeAppCheckProvider = new ESSAndroidAppCheckAttestationProvider(
+                    allowDebugInDebuggableBuild: settings.AllowDebugAppCheckInDevBuilds);
+                bool appCheckReady = _nativeAppCheckProvider.EnsureInitialized();
+                effectiveAttestation = _nativeAppCheckProvider;
+                _activeAttestationName = appCheckReady
+                    ? _nativeAppCheckProvider.ActiveProviderName
+                    : "PlayIntegrityPending";
+            }
+            else if (effectiveAttestation != null)
+            {
+                _nativeAppCheckProvider = effectiveAttestation as ESSAndroidAppCheckAttestationProvider;
+                _activeAttestationName = effectiveAttestation.GetType().Name;
+                if (_nativeAppCheckProvider != null)
+                {
+                    _nativeAppCheckProvider.EnsureInitialized();
+                    _activeAttestationName = _nativeAppCheckProvider.ActiveProviderName;
+                }
+                else if (settings.EnablePlayIntegrityAppCheck)
+                {
+                    // Initialize native App Check factory cleanly in background for startup readiness diagnostics
+                    // without overriding an explicitly supplied development attestation provider.
+                    var probe = new ESSAndroidAppCheckAttestationProvider(settings.AllowDebugAppCheckInDevBuilds);
+                    if (probe.EnsureInitialized())
+                    {
+                        _activeAttestationName = $"{_activeAttestationName} (AppCheck:{probe.ActiveProviderName})";
+                    }
+                }
+            }
+            else
+            {
+                _activeAttestationName = "None";
+            }
+
+            _apiClient = new ESSNotificationApiClient(
+                settings.BackendBaseUrl,
+                settings.RegistrationEndpointPath,
+                settings.RevocationEndpointPath,
+                settings.TelemetryEndpointPath,
+                settings.AllowCleartextHttpInDevBuilds,
+                settings.RequestTimeoutSeconds,
+                customTransportOverride,
+                effectiveAttestation);
+
+            _registrar = new ESSInstallationRegistrar(settings, _apiClient);
+            _foregroundHandler = new ESSForegroundNotificationHandler();
+            _openHandler = new ESSNotificationOpenHandler(settings);
+            _initializer = new ESSNotificationInitializer(settings, _provider, _registrar);
+
+            _foregroundHandler.NotificationReceivedInForeground += p => OnForegroundNotification?.Invoke(p);
+            _openHandler.NotificationOpened += p => OnNotificationOpened?.Invoke(p);
+            _openHandler.DeepLinkValidated += (link, p) => OnDeepLinkRequested?.Invoke(link, p);
+
+            _provider.RegistrationUpdated += HandleProviderRegistrationUpdated;
+            _provider.RegistrationRevoked += HandleProviderRegistrationRevoked;
+            _provider.MessageReceived += HandleProviderMessageReceived;
+            _provider.PermissionChanged += HandleProviderPermissionChanged;
+
+            string runtimePkg = _firebaseService.NativeAndroidProvider != null
+                ? _firebaseService.NativeAndroidProvider.GetRuntimeAndroidPackageName()
+                : Application.identifier;
+
+            _lastObservedPermission = GetPermissionState();
+            return await _initializer.InitializeAsync(gameObject.name, runtimePkg, _cts.Token);
+        }
+
+        /// <summary>
+        /// Requests Android 13+ notification permission at an appropriate gameplay moment (e.g., after tutorial).
+        /// Safe no-op on Android 12 and below or if already granted/denied.
+        /// </summary>
+        public void RequestNotificationPermission()
+        {
+            _initializer?.TryPromptPermissionOnce();
+        }
+
+        public ESSNotificationPermissionState GetPermissionState()
+        {
+            return _provider != null ? _provider.GetPermissionState() : ESSNotificationPermissionState.Unknown;
+        }
+
+        public ESSNotificationPermissionState GetNotificationPermissionStatus() => GetPermissionState();
+
+        public ESSNotificationDiagnosticsSnapshot GetInstallationStatus() => GetDiagnosticsSnapshot();
+
+        public async Task<ESSNotificationResult> RegisterInstallationAsync()
+        {
+            if (!IsInitialized || _provider == null)
+            {
+                var err = ESSNotificationResult.Fail("NOT_INITIALIZED", "Call InitializeAsync before RegisterInstallationAsync.");
+                OnRegistrationFailed?.Invoke(err);
+                return err;
+            }
+
+            ESSNotificationResult req = await _provider.RequestRegistrationAsync(_cts.Token);
+            if (!req.Success)
+            {
+                OnRegistrationFailed?.Invoke(req);
+            }
+
+            if (_registrar != null)
+            {
+                await _registrar.FlushPendingRegistrationAsync(_cts.Token);
+            }
+
+            return req;
+        }
+
+        public async Task<ESSNotificationResult> UnregisterInstallationAsync()
+        {
+            if (_registrar == null)
+            {
+                return ESSNotificationResult.Fail("NOT_INITIALIZED", "Registrar is not initialized.");
+            }
+
+            return await _registrar.HandleUnregisteredAsync(
+                _initializer?.RuntimePackageName ?? Application.identifier,
+                _cts.Token);
+        }
+
+        public ESSNotificationDiagnosticsSnapshot GetDiagnosticsSnapshot()
+        {
+            return new ESSNotificationDiagnosticsSnapshot
+            {
+                Initialized = IsInitialized,
+                ActiveProviderName = _provider?.ProviderName ?? "None",
+                AppCheckProviderName = _activeAttestationName ?? "None",
+                RuntimePackageName = _initializer?.RuntimePackageName ?? Application.identifier,
+                ExpectedPackageName = settings?.ExpectedPackageName ?? string.Empty,
+                PackageIdentityMatched = _initializer != null && _initializer.PackageIdentityMatched,
+                RegistrationType = _registrar?.CurrentRegistration?.RegistrationType ?? ESSRegistrationType.Unknown,
+                MaskedIdentifier = ESSNotificationLogger.MaskIdentifier(_registrar?.CurrentRegistration?.Identifier),
+                PermissionState = GetPermissionState(),
+                RegisteredWithBackend = _registrar != null && _registrar.IsRegisteredWithBackend,
+                LastRegistrationUtc = _registrar?.LastRegistrationUtc ?? string.Empty,
+                PendingRetryAttempts = _registrar?.PendingRetryAttempts ?? 0,
+                LastError = _registrar?.LastError ?? string.Empty
+            };
+        }
+
+        // === Native Android UnitySendMessage Entrypoints (Invoked by ESSAndroidNotificationBridge.java) ===
+
+        public void OnNativeRegistrationReceived(string jsonPayload)
+        {
+            _mainThreadQueue.Enqueue(() => _firebaseService?.NativeAndroidProvider?.HandleNativeRegistrationCallback(jsonPayload));
+        }
+
+        public void OnNativeRegistrationRevoked(string reason)
+        {
+            _mainThreadQueue.Enqueue(() => _firebaseService?.NativeAndroidProvider?.HandleNativeUnregistrationCallback(reason));
+        }
+
+        public void OnNativePermissionChanged(string permissionState)
+        {
+            _mainThreadQueue.Enqueue(() => _firebaseService?.NativeAndroidProvider?.HandleNativePermissionCallback(permissionState));
+        }
+
+        public void OnNativeMessageReceived(string jsonPayload)
+        {
+            _mainThreadQueue.Enqueue(() => _firebaseService?.NativeAndroidProvider?.HandleNativeMessageCallback(jsonPayload));
+        }
+
+        public void OnNativeAppCheckTokenResult(string jsonPayload)
+        {
+            _nativeAppCheckProvider?.HandleNativeAppCheckResult(jsonPayload);
+        }
+
+        // === Internal Event Handlers ===
+
+        private void HandleProviderRegistrationUpdated(ESSProviderRegistration reg)
+        {
+            _mainThreadQueue.Enqueue(() =>
+            {
+                OnRegistrationUpdated?.Invoke(reg);
+                _ = SyncRegistrationNowAsync(reg);
+            });
+        }
+
+        private void HandleProviderRegistrationRevoked(string reason)
+        {
+            _mainThreadQueue.Enqueue(() =>
+            {
+                ESSNotificationLogger.Info($"Registration revoked ({reason}); syncing revocation with backend.");
+                _ = _registrar?.HandleUnregisteredAsync(_initializer?.RuntimePackageName ?? Application.identifier, _cts.Token);
+            });
+        }
+
+        private void HandleProviderPermissionChanged(ESSNotificationPermissionState state)
+        {
+            _mainThreadQueue.Enqueue(() =>
+            {
+                OnPermissionChanged?.Invoke(state);
+                if (_registrar?.CurrentRegistration != null)
+                {
+                    _ = SyncRegistrationNowAsync(_registrar.CurrentRegistration);
+                }
+            });
+        }
+
+        private void HandleProviderMessageReceived(ESSNotificationPayload payload)
+        {
+            _mainThreadQueue.Enqueue(() =>
+            {
+                if (payload.OpenedFromTap)
+                {
+                    if (_openHandler != null && _openHandler.HandleNotificationOpen(payload))
+                    {
+                        ReportTelemetryIfEnabled(payload, "notification_opened");
+                    }
+                }
+                else
+                {
+                    if (_foregroundHandler != null && _foregroundHandler.HandleForegroundMessage(payload))
+                    {
+                        ReportTelemetryIfEnabled(payload, "notification_received");
+                    }
+                }
+            });
+        }
+
+        private async Task SyncRegistrationNowAsync(ESSProviderRegistration reg)
+        {
+            if (_registrar == null || _initializer == null) return;
+            ESSNotificationResult result = await _registrar.SyncRegistrationAsync(
+                reg,
+                _initializer.RuntimePackageName,
+                Application.version,
+                SystemInfo.operatingSystem,
+                SystemInfo.deviceModel,
+                Application.systemLanguage.ToString(),
+                TimeZoneInfo.Local.Id,
+                GetPermissionState(),
+                _cts.Token);
+
+            if (!result.Success)
+            {
+                OnRegistrationFailed?.Invoke(result);
+            }
+        }
+
+        private void ReportTelemetryIfEnabled(ESSNotificationPayload payload, string eventType)
+        {
+            if (settings == null || !settings.EnableTelemetryReporting || _apiClient == null || _registrar == null)
+            {
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(payload.CampaignId))
+            {
+                return;
+            }
+
+            var evt = new ESSNotificationTelemetryEvent
+            {
+                campaignId = payload.CampaignId,
+                installationUuid = _registrar.InstallationUuid,
+                packageName = _initializer?.RuntimePackageName ?? Application.identifier,
+                eventType = eventType,
+                payloadVersion = payload.SchemaVersion ?? ESSNotificationPayload.SupportedSchemaVersion,
+                occurredAtUtc = DateTime.UtcNow.ToString("O")
+            };
+
+            _ = _apiClient.ReportTelemetryEventAsync(evt, _cts.Token);
+        }
+    }
+}

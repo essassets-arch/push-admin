@@ -1,0 +1,146 @@
+name: ess-push-admin
+
+services:
+  ess-push-postgres:
+    image: postgres:18-alpine
+    container_name: ess-push-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-ess_push_center}
+      POSTGRES_USER: ${POSTGRES_USER:-ess_push_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      TZ: UTC
+    volumes:
+      # PostgreSQL 18 Docker convention mounts persistent data at /var/lib/postgresql
+      - ess_push_pg_data:/var/lib/postgresql
+    networks:
+      - ess_push_net
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ess_push_app} -d ${POSTGRES_DB:-ess_push_center}"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  ess-push-redis:
+    image: redis:8-alpine
+    container_name: ess-push-redis
+    restart: unless-stopped
+    command: >
+      redis-server
+      --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+      --maxmemory 200mb
+      --maxmemory-policy noeviction
+      --appendonly yes
+      --appendfsync everysec
+    volumes:
+      - ess_push_redis_data:/data
+    networks:
+      - ess_push_net
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a ${REDIS_PASSWORD} ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  ess-push-api:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.api
+    image: ess-push-api:prod
+    container_name: ess-push-api
+    restart: unless-stopped
+    depends_on:
+      ess-push-postgres:
+        condition: service_healthy
+      ess-push-redis:
+        condition: service_healthy
+    env_file:
+      - ./.env.prod
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 4400
+      FIREBASE_SERVICE_ACCOUNT_PATH: /run/secrets/firebase-service-account.json
+    volumes:
+      - ./secrets/firebase-service-account.json:/run/secrets/firebase-service-account.json:ro
+    ports:
+      # Strictly loopback only — never directly exposed to 0.0.0.0
+      - "127.0.0.1:4400:4400"
+    networks:
+      - ess_push_net
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4400/api/v1/health/ready | grep -q '\"status\":\"ready\"'"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 25s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  ess-push-admin:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.admin
+    image: ess-push-admin:prod
+    container_name: ess-push-admin
+    restart: unless-stopped
+    depends_on:
+      ess-push-api:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      HOSTNAME: 0.0.0.0
+      PORT: 3400
+      API_INTERNAL_URL: http://ess-push-api:4400
+    ports:
+      # Strictly loopback only — never directly exposed to 0.0.0.0
+      - "127.0.0.1:3400:3400"
+    networks:
+      - ess_push_net
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3400/login >/dev/null"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  ess_push_net:
+    name: ess_push_net
+    driver: bridge
+
+volumes:
+  ess_push_pg_data:
+    name: ess_push_pg_data
+  ess_push_redis_data:
+    name: ess_push_redis_data

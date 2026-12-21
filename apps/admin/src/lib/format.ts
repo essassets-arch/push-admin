@@ -1,0 +1,137 @@
+export function formatNumber(n: number | null | undefined): string {
+  if (n === null || n === undefined || Number.isNaN(n)) return '0';
+  return new Intl.NumberFormat('en-IN').format(n);
+}
+
+export function formatPercent(n: number | null | undefined): string {
+  if (n === null || n === undefined || Number.isNaN(n)) return '—';
+  return `${n.toFixed(1)}%`;
+}
+
+export function formatIstDateTime(iso: string | null | undefined, tz = 'Asia/Kolkata'): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return new Intl.DateTimeFormat('en-IN', {
+    timeZone: tz,
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  }).format(d);
+}
+
+export function formatUtcDateTime(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return `${d.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+}
+
+export function humanRoleLabel(role: string): string {
+  switch (role) {
+    case 'SUPER_ADMIN':
+      return 'Super Admin';
+    case 'ADMIN':
+      return 'Admin';
+    case 'CAMPAIGN_MANAGER':
+      return 'Campaign Manager';
+    case 'VIEWER':
+      return 'Viewer';
+    default:
+      return role;
+  }
+}
+
+export function humanStatusLabel(status: string): string {
+  const map: Record<string, string> = {
+    ACTIVE: 'Active',
+    PAUSED: 'Paused',
+    DRAFT: 'Draft',
+    ARCHIVED: 'Archived',
+    DISABLED: 'Disabled',
+    LOCKED: 'Locked',
+    REVOKED: 'Revoked',
+    VALID: 'Valid',
+    STALE: 'Stale',
+    INVALID: 'Invalid',
+    UNREGISTERED: 'Unregistered',
+    GRANTED: 'Granted',
+    DENIED: 'Denied',
+    NOT_DETERMINED: 'Not Asked',
+    UNKNOWN: 'Unknown',
+    SCHEDULED: 'Scheduled',
+    ENQUEUED: 'Queued',
+    EXECUTED: 'Sent',
+    QUEUED: 'Queued',
+    PROCESSING: 'Sending',
+    COMPLETED: 'Completed',
+    PARTIALLY_FAILED: 'Partially Failed',
+    FAILED: 'Failed',
+    CANCELLED: 'Cancelled',
+    SUBMITTED: 'Submitted',
+    FCM_ACCEPTED: 'Accepted by Firebase',
+    FAILED_TRANSIENT: 'Retryable Error',
+    FAILED_PERMANENT: 'Permanent Error',
+    ALL_GAMES: 'All Eligible Games',
+    SINGLE_GAME: 'Single Game',
+    SELECTED_GAMES: 'Selected Games',
+    TOPIC: 'Topic Subscribers',
+    SEGMENT: 'Audience Segment',
+  };
+  return map[status] || status.replace(/_/g, ' ');
+}
+
+export type BadgeTone = 'success' | 'warning' | 'danger' | 'info' | 'neutral';
+
+export function statusBadgeTone(status: string): BadgeTone {
+  switch (status) {
+    case 'ACTIVE':
+    case 'COMPLETED':
+    case 'VALID':
+    case 'GRANTED':
+    case 'FCM_ACCEPTED':
+    case 'EXECUTED':
+      return 'success';
+    case 'SCHEDULED':
+    case 'PARTIALLY_FAILED':
+    case 'STALE':
+    case 'DRAFT':
+    case 'PAUSED':
+    case 'NOT_DETERMINED':
+    case 'FAILED_TRANSIENT':
+    case 'ROTATING':
+      return 'warning';
+    case 'FAILED':
+    case 'FAILED_PERMANENT':
+    case 'REVOKED':
+    case 'INVALID':
+    case 'UNREGISTERED':
+    case 'DENIED':
+    case 'LOCKED':
+    case 'DISABLED':
+      return 'danger';
+    case 'QUEUED':
+    case 'ENQUEUED':
+    case 'PROCESSING':
+    case 'SUBMITTED':
+      return 'info';
+    default:
+      return 'neutral';
+  }
+}
+
+export function languageLabel(code: string): string {
+  switch (code.toLowerCase()) {
+    case 'en':
+      return 'English';
+    case 'hi':
+      return 'Hindi';
+    case 'gu':
+      return 'Gujarati';
+    default:
+      return code.toUpperCase();
+  }
+}

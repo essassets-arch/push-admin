@@ -1,0 +1,563 @@
+// ESS Multi-Game Push Notification Center — Normalized 3NF/BCNF PostgreSQL 18 Schema
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum AdminRoleCode {
+  SUPER_ADMIN
+  ADMIN
+  CAMPAIGN_MANAGER
+  VIEWER
+}
+
+enum AdminStatus {
+  ACTIVE
+  DISABLED
+  LOCKED
+}
+
+enum AppPlatform {
+  ANDROID
+  IOS
+}
+
+enum GameStatus {
+  ACTIVE
+  PAUSED
+  DRAFT
+  ARCHIVED
+}
+
+enum SdkKeyStatus {
+  ACTIVE
+  ROTATING
+  REVOKED
+}
+
+enum TokenStatus {
+  VALID
+  STALE
+  INVALID
+  UNREGISTERED
+}
+
+enum PermissionStatus {
+  GRANTED
+  DENIED
+  NOT_DETERMINED
+  UNKNOWN
+}
+
+enum InstallationStatus {
+  ACTIVE
+  DISABLED
+  REVOKED
+}
+
+enum CampaignPriority {
+  NORMAL
+  HIGH
+}
+
+enum CampaignTargetMode {
+  ALL_GAMES
+  SINGLE_GAME
+  SELECTED_GAMES
+  TOPIC
+  SEGMENT
+}
+
+enum CampaignStatus {
+  DRAFT
+  SCHEDULED
+  QUEUED
+  PROCESSING
+  COMPLETED
+  PARTIALLY_FAILED
+  FAILED
+  CANCELLED
+}
+
+enum ScheduleStatus {
+  SCHEDULED
+  ENQUEUED
+  EXECUTED
+  CANCELLED
+  FAILED
+}
+
+enum DeliveryChannel {
+  TOKEN
+  FID
+  TOPIC
+}
+
+enum RegistrationIdentifierType {
+  FID
+  FCM_TOKEN
+}
+
+enum AttestationStatus {
+  UNVERIFIED
+  DEV_BYPASS
+  APP_CHECK_VERIFIED
+  PLAY_INTEGRITY_VERIFIED
+  HMAC_VERIFIED
+  FAILED
+}
+
+enum DeliveryStatus {
+  QUEUED
+  SUBMITTED
+  FCM_ACCEPTED
+  FAILED_TRANSIENT
+  FAILED_PERMANENT
+  CANCELLED
+}
+
+enum NotificationEventType {
+  notification_received
+  notification_displayed
+  notification_opened
+  notification_action_clicked
+}
+
+model Role {
+  id          String           @id @default(uuid()) @db.Uuid
+  code        AdminRoleCode    @unique
+  name        String           @db.VarChar(64)
+  description String           @db.VarChar(255)
+  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  permissions RolePermission[]
+  admins      AdminUser[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String           @id @default(uuid()) @db.Uuid
+  code        String           @unique @db.VarChar(64)
+  module      String           @db.VarChar(48)
+  description String           @db.VarChar(255)
+  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  roles       RolePermission[]
+
+  @@index([module])
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String     @map("role_id") @db.Uuid
+  permissionId String     @map("permission_id") @db.Uuid
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@index([permissionId])
+  @@map("role_permissions")
+}
+
+model AdminUser {
+  id               String              @id @default(uuid()) @db.Uuid
+  email            String              @unique @db.VarChar(180)
+  fullName         String              @map("full_name") @db.VarChar(100)
+  passwordHash     String              @map("password_hash") @db.VarChar(255)
+  roleId           String              @map("role_id") @db.Uuid
+  status           AdminStatus         @default(ACTIVE)
+  failedLoginCount Int                 @default(0) @map("failed_login_count")
+  lockedUntil      DateTime?           @map("locked_until") @db.Timestamptz(6)
+  lastLoginAt      DateTime?           @map("last_login_at") @db.Timestamptz(6)
+  createdAt        DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt        DateTime?           @map("deleted_at") @db.Timestamptz(6)
+
+  role          Role                  @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  refreshTokens AdminRefreshToken[]
+  campaigns     NotificationCampaign[]
+  templates     NotificationTemplate[]
+  auditLogs     AdminAuditLog[]
+
+  @@index([roleId, status])
+  @@index([deletedAt])
+  @@map("admin_users")
+}
+
+model AdminRefreshToken {
+  id            String    @id @default(uuid()) @db.Uuid
+  adminUserId   String    @map("admin_user_id") @db.Uuid
+  familyId      String    @map("family_id") @db.Uuid
+  tokenHash     String    @unique @map("token_hash") @db.VarChar(64)
+  expiresAt     DateTime  @map("expires_at") @db.Timestamptz(6)
+  usedAt        DateTime? @map("used_at") @db.Timestamptz(6)
+  revokedAt     DateTime? @map("revoked_at") @db.Timestamptz(6)
+  ipHash        String?   @map("ip_hash") @db.VarChar(64)
+  userAgentHash String?   @map("user_agent_hash") @db.VarChar(64)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  adminUser AdminUser @relation(fields: [adminUserId], references: [id], onDelete: Cascade)
+
+  @@index([adminUserId, revokedAt])
+  @@index([familyId])
+  @@index([expiresAt])
+  @@map("admin_refresh_tokens")
+}
+
+model FirebaseProject {
+  id                 String               @id @default(uuid()) @db.Uuid
+  projectId          String               @unique @map("project_id") @db.VarChar(128)
+  projectNumber      String               @map("project_number") @db.VarChar(64)
+  displayName        String               @map("display_name") @db.VarChar(128)
+  fcmSenderId        String               @map("fcm_sender_id") @db.VarChar(64)
+  serviceAccountEmail String              @map("service_account_email") @db.VarChar(255)
+  credentialVaultRef String               @map("credential_vault_ref") @db.VarChar(255)
+  isDefault          Boolean              @default(false) @map("is_default")
+  active             Boolean              @default(true)
+  createdAt          DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  androidApps FirebaseAndroidApp[]
+
+  @@index([active, isDefault])
+  @@map("firebase_projects")
+}
+
+model Game {
+  id               String      @id @default(uuid()) @db.Uuid
+  slug             String      @unique @db.VarChar(64)
+  name             String      @db.VarChar(120)
+  packageId        String      @map("package_id") @db.VarChar(180)
+  platform         AppPlatform @default(ANDROID)
+  currentVersion   String      @default("1.0.0") @map("current_version") @db.VarChar(32)
+  targetingEnabled Boolean     @default(true) @map("targeting_enabled")
+  status           GameStatus  @default(ACTIVE)
+  defaultChannelId String      @default("ess_general_alerts") @map("default_channel_id") @db.VarChar(80)
+  deepLinkScheme   String?     @map("deep_link_scheme") @db.VarChar(48)
+  lastActivityAt   DateTime?   @map("last_activity_at") @db.Timestamptz(6)
+  createdAt        DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt        DateTime?   @map("deleted_at") @db.Timestamptz(6)
+
+  firebaseLinks      GameFirebaseApp[]
+  sdkKeys            GameSdkKey[]
+  installations      DeviceInstallation[]
+  topicSubscriptions GameTopicSubscription[]
+  templates          NotificationTemplate[]
+  campaignTargets    NotificationTarget[]
+  deliveries         NotificationDelivery[]
+  events             NotificationEvent[]
+
+  @@unique([packageId, platform])
+  @@index([status, targetingEnabled, deletedAt])
+  @@index([createdAt(sort: Desc)])
+  @@map("games")
+}
+
+model FirebaseAndroidApp {
+  id                String          @id @default(uuid()) @db.Uuid
+  firebaseProjectId String          @map("firebase_project_id") @db.Uuid
+  firebaseAppId     String          @unique @map("firebase_app_id") @db.VarChar(128)
+  packageName       String          @map("package_name") @db.VarChar(180)
+  displayName       String          @map("display_name") @db.VarChar(120)
+  active            Boolean         @default(true)
+  createdAt         DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  firebaseProject FirebaseProject      @relation(fields: [firebaseProjectId], references: [id], onDelete: Restrict)
+  gameLinks       GameFirebaseApp[]
+  installations   DeviceInstallation[]
+
+  @@unique([firebaseProjectId, packageName])
+  @@index([firebaseProjectId])
+  @@map("firebase_android_apps")
+}
+
+model GameFirebaseApp {
+  id                   String             @id @default(uuid()) @db.Uuid
+  gameId               String             @map("game_id") @db.Uuid
+  firebaseAndroidAppId String             @map("firebase_android_app_id") @db.Uuid
+  isPrimary            Boolean            @default(true) @map("is_primary")
+  verifiedAt           DateTime           @default(now()) @map("verified_at") @db.Timestamptz(6)
+  createdAt            DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  game               Game               @relation(fields: [gameId], references: [id], onDelete: Restrict)
+  firebaseAndroidApp FirebaseAndroidApp @relation(fields: [firebaseAndroidAppId], references: [id], onDelete: Restrict)
+
+  @@unique([gameId, firebaseAndroidAppId])
+  @@index([firebaseAndroidAppId])
+  @@map("game_firebase_apps")
+}
+
+model GameSdkKey {
+  id               String       @id @default(uuid()) @db.Uuid
+  gameId           String       @map("game_id") @db.Uuid
+  keyId            String       @unique @map("key_id") @db.VarChar(64)
+  secretCiphertext String       @map("secret_ciphertext") @db.VarChar(512)
+  keyVersion       Int          @default(1) @map("key_version")
+  status           SdkKeyStatus @default(ACTIVE)
+  expiresAt        DateTime?    @map("expires_at") @db.Timestamptz(6)
+  lastUsedAt       DateTime?    @map("last_used_at") @db.Timestamptz(6)
+  createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  revokedAt        DateTime?    @map("revoked_at") @db.Timestamptz(6)
+
+  game Game @relation(fields: [gameId], references: [id], onDelete: Cascade)
+
+  @@index([gameId, status])
+  @@map("game_sdk_keys")
+}
+
+model DeviceInstallation {
+  id                   String             @id @default(uuid()) @db.Uuid
+  gameId               String             @map("game_id") @db.Uuid
+  firebaseAndroidAppId String             @map("firebase_android_app_id") @db.Uuid
+  installationUuid     String             @map("installation_uuid") @db.VarChar(64)
+  platform             AppPlatform        @default(ANDROID)
+  appVersion           String             @map("app_version") @db.VarChar(32)
+  osVersion            String?            @map("os_version") @db.VarChar(32)
+  deviceModel          String?            @map("device_model") @db.VarChar(96)
+  locale               String             @default("en") @db.VarChar(16)
+  timezone             String             @default("Asia/Kolkata") @db.VarChar(64)
+  countryCode          String?            @map("country_code") @db.Char(2)
+  fcmToken                         String                     @map("fcm_token") @db.VarChar(512)
+  fcmTokenCiphertext               String?                    @map("fcm_token_ciphertext") @db.VarChar(1024)
+  fcmTokenHash                     String                     @map("fcm_token_hash") @db.VarChar(64)
+  fcmTokenMasked                   String                     @map("fcm_token_masked") @db.VarChar(32)
+  identifierType                   RegistrationIdentifierType @default(FCM_TOKEN) @map("identifier_type")
+  firebaseInstallationIdCiphertext String?                    @map("firebase_installation_id_ciphertext") @db.VarChar(512)
+  firebaseInstallationIdHash       String?                    @map("firebase_installation_id_hash") @db.VarChar(64)
+  sdkVersion                       String                     @default("1.0.0") @map("sdk_version") @db.VarChar(32)
+  attestationStatus                AttestationStatus          @default(UNVERIFIED) @map("attestation_status")
+  attestationVerifiedAt            DateTime?                  @map("attestation_verified_at") @db.Timestamptz(6)
+  installationCredentialHash       String?                    @map("installation_credential_hash") @db.VarChar(64)
+  installationCredentialExpiresAt  DateTime?                  @map("installation_credential_expires_at") @db.Timestamptz(6)
+  tokenStatus                      TokenStatus                @default(VALID) @map("token_status")
+  permissionStatus                 PermissionStatus           @default(UNKNOWN) @map("permission_status")
+  status                           InstallationStatus         @default(ACTIVE)
+  lastTokenUpdatedAt               DateTime                   @default(now()) @map("last_token_updated_at") @db.Timestamptz(6)
+  lastHeartbeatAt                  DateTime?                  @map("last_heartbeat_at") @db.Timestamptz(6)
+  lastActivityAt                   DateTime                   @default(now()) @map("last_activity_at") @db.Timestamptz(6)
+  disabledAt                       DateTime?                  @map("disabled_at") @db.Timestamptz(6)
+  revokedAt                        DateTime?                  @map("revoked_at") @db.Timestamptz(6)
+  createdAt                        DateTime                   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                        DateTime                   @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt                        DateTime?                  @map("deleted_at") @db.Timestamptz(6)
+
+  game               Game                    @relation(fields: [gameId], references: [id], onDelete: Restrict)
+  firebaseAndroidApp FirebaseAndroidApp      @relation(fields: [firebaseAndroidAppId], references: [id], onDelete: Restrict)
+  topicSubscriptions GameTopicSubscription[]
+  deliveries         NotificationDelivery[]
+  events             NotificationEvent[]
+
+  @@unique([gameId, installationUuid])
+  @@index([gameId, status, tokenStatus, deletedAt])
+  @@index([gameId, identifierType, status, tokenStatus, deletedAt])
+  @@index([gameId, fcmTokenHash])
+  @@index([gameId, firebaseInstallationIdHash])
+  @@index([gameId, appVersion])
+  @@index([attestationStatus])
+  @@index([installationCredentialHash])
+  @@index([tokenStatus, lastActivityAt(sort: Desc)])
+  @@index([lastActivityAt(sort: Desc)])
+  @@map("device_installations")
+}
+
+model GameTopicSubscription {
+  id             String   @id @default(uuid()) @db.Uuid
+  gameId         String   @map("game_id") @db.Uuid
+  installationId String   @map("installation_id") @db.Uuid
+  topicName      String   @map("topic_name") @db.VarChar(128)
+  subscribed     Boolean  @default(true)
+  syncedAt       DateTime @default(now()) @map("synced_at") @db.Timestamptz(6)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  game         Game               @relation(fields: [gameId], references: [id], onDelete: Restrict)
+  installation DeviceInstallation @relation(fields: [installationId], references: [id], onDelete: Cascade)
+
+  @@unique([installationId, topicName])
+  @@index([gameId, topicName, subscribed])
+  @@map("game_topic_subscriptions")
+}
+
+model NotificationTemplate {
+  id                  String    @id @default(uuid()) @db.Uuid
+  gameId              String?   @map("game_id") @db.Uuid
+  name                String    @db.VarChar(120)
+  language            String    @default("en") @db.VarChar(12)
+  title               String    @db.VarChar(120)
+  body                String    @db.VarChar(500)
+  imageUrl            String?   @map("image_url") @db.VarChar(512)
+  deepLink            String?   @map("deep_link") @db.VarChar(512)
+  customPayloadJson   Json      @default("{}") @map("custom_payload_json")
+  variablesSchemaJson Json      @default("[]") @map("variables_schema_json")
+  createdById         String?   @map("created_by_id") @db.Uuid
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt           DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  game      Game?                  @relation(fields: [gameId], references: [id], onDelete: SetNull)
+  createdBy AdminUser?             @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  campaigns NotificationCampaign[]
+
+  @@index([gameId, language, deletedAt])
+  @@map("notification_templates")
+}
+
+model NotificationCampaign {
+  id                   String             @id @default(uuid()) @db.Uuid
+  name                 String             @db.VarChar(140)
+  templateId           String?            @map("template_id") @db.Uuid
+  title                String             @db.VarChar(120)
+  body                 String             @db.VarChar(500)
+  imageUrl             String?            @map("image_url") @db.VarChar(512)
+  iconConfigJson       Json?              @map("icon_config_json")
+  category             String             @default("general") @db.VarChar(48)
+  deepLink             String?            @map("deep_link") @db.VarChar(512)
+  customDataJson       Json               @default("{}") @map("custom_data_json")
+  language             String             @default("en") @db.VarChar(12)
+  priority             CampaignPriority   @default(HIGH)
+  targetMode           CampaignTargetMode @map("target_mode")
+  segmentFilterJson    Json?              @map("segment_filter_json")
+  status               CampaignStatus     @default(DRAFT)
+  idempotencyKey       String             @unique @map("idempotency_key") @db.VarChar(128)
+  estimatedTargetCount Int                @default(0) @map("estimated_target_count")
+  submittedCount       Int                @default(0) @map("submitted_count")
+  fcmAcceptedCount     Int                @default(0) @map("fcm_accepted_count")
+  failedCount          Int                @default(0) @map("failed_count")
+  createdById          String?            @map("created_by_id") @db.Uuid
+  submittedAt          DateTime?          @map("submitted_at") @db.Timestamptz(6)
+  completedAt          DateTime?          @map("completed_at") @db.Timestamptz(6)
+  cancelledAt          DateTime?          @map("cancelled_at") @db.Timestamptz(6)
+  createdAt            DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt            DateTime?          @map("deleted_at") @db.Timestamptz(6)
+
+  template   NotificationTemplate?  @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  createdBy  AdminUser?             @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  targets    NotificationTarget[]
+  schedule   ScheduledNotification?
+  deliveries NotificationDelivery[]
+  events     NotificationEvent[]
+
+  @@index([status, createdAt(sort: Desc)])
+  @@index([createdById, createdAt(sort: Desc)])
+  @@index([submittedAt(sort: Desc)])
+  @@map("notification_campaigns")
+}
+
+model NotificationTarget {
+  id                     String   @id @default(uuid()) @db.Uuid
+  campaignId             String   @map("campaign_id") @db.Uuid
+  gameId                 String   @map("game_id") @db.Uuid
+  topicName              String?  @map("topic_name") @db.VarChar(128)
+  segmentFilterJson      Json?    @map("segment_filter_json")
+  estimatedInstallations Int      @default(0) @map("estimated_installations")
+  createdAt              DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  campaign NotificationCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  game     Game                 @relation(fields: [gameId], references: [id], onDelete: Restrict)
+
+  @@index([campaignId])
+  @@index([gameId, campaignId])
+  @@map("notification_targets")
+}
+
+model ScheduledNotification {
+  id              String         @id @default(uuid()) @db.Uuid
+  campaignId      String         @unique @map("campaign_id") @db.Uuid
+  scheduledForUtc DateTime       @map("scheduled_for_utc") @db.Timestamptz(6)
+  displayTimezone String         @default("Asia/Kolkata") @map("display_timezone") @db.VarChar(64)
+  bullmqJobId     String?        @map("bullmq_job_id") @db.VarChar(128)
+  status          ScheduleStatus @default(SCHEDULED)
+  executedAt      DateTime?      @map("executed_at") @db.Timestamptz(6)
+  cancelledAt     DateTime?      @map("cancelled_at") @db.Timestamptz(6)
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  campaign NotificationCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@index([status, scheduledForUtc])
+  @@map("scheduled_notifications")
+}
+
+model NotificationDelivery {
+  id                String          @id @default(uuid()) @db.Uuid
+  deliveryKey       String          @unique @map("delivery_key") @db.VarChar(180)
+  campaignId        String          @map("campaign_id") @db.Uuid
+  gameId            String          @map("game_id") @db.Uuid
+  installationId    String?         @map("installation_id") @db.Uuid
+  deliveryChannel   DeliveryChannel @default(TOKEN) @map("delivery_channel")
+  topicName         String?         @map("topic_name") @db.VarChar(128)
+  fcmMessageId      String?         @map("fcm_message_id") @db.VarChar(255)
+  status            DeliveryStatus  @default(QUEUED)
+  errorCode         String?         @map("error_code") @db.VarChar(128)
+  errorMessage      String?         @map("error_message") @db.VarChar(500)
+  attemptCount      Int             @default(0) @map("attempt_count")
+  retryOfDeliveryId String?         @map("retry_of_delivery_id") @db.Uuid
+  sentAt            DateTime?       @map("sent_at") @db.Timestamptz(6)
+  createdAt         DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  campaign     NotificationCampaign @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  game         Game                 @relation(fields: [gameId], references: [id], onDelete: Restrict)
+  installation DeviceInstallation?  @relation(fields: [installationId], references: [id], onDelete: SetNull)
+
+  @@index([campaignId, status])
+  @@index([campaignId, gameId, status])
+  @@index([installationId, sentAt(sort: Desc)])
+  @@index([createdAt(sort: Desc)])
+  @@map("notification_deliveries")
+}
+
+model NotificationEvent {
+  id             String                @id @default(uuid()) @db.Uuid
+  dedupeKey      String                @unique @map("dedupe_key") @db.VarChar(180)
+  campaignId     String                @map("campaign_id") @db.Uuid
+  gameId         String                @map("game_id") @db.Uuid
+  installationId String                @map("installation_id") @db.Uuid
+  eventType      NotificationEventType @map("event_type")
+  payloadVersion String                @default("1") @map("payload_version") @db.VarChar(16)
+  occurredAtUtc  DateTime              @map("occurred_at_utc") @db.Timestamptz(6)
+  receivedAtUtc  DateTime              @default(now()) @map("received_at_utc") @db.Timestamptz(6)
+  metadataJson   Json                  @default("{}") @map("metadata_json")
+
+  campaign     NotificationCampaign @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  game         Game                 @relation(fields: [gameId], references: [id], onDelete: Restrict)
+  installation DeviceInstallation   @relation(fields: [installationId], references: [id], onDelete: Cascade)
+
+  @@index([campaignId, eventType])
+  @@index([gameId, eventType, occurredAtUtc(sort: Desc)])
+  @@index([installationId, occurredAtUtc(sort: Desc)])
+  @@map("notification_events")
+}
+
+model AdminAuditLog {
+  id           String   @id @default(uuid()) @db.Uuid
+  actorAdminId String?  @map("actor_admin_id") @db.Uuid
+  actorEmail   String   @map("actor_email") @db.VarChar(180)
+  actorRole    String   @map("actor_role") @db.VarChar(32)
+  action       String   @db.VarChar(64)
+  resourceType String   @map("resource_type") @db.VarChar(48)
+  resourceId   String   @map("resource_id") @db.VarChar(128)
+  beforeJson   Json?    @map("before_json")
+  afterJson    Json?    @map("after_json")
+  ipHash       String?  @map("ip_hash") @db.VarChar(64)
+  userAgent    String?  @map("user_agent") @db.VarChar(255)
+  requestId    String?  @map("request_id") @db.VarChar(64)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  actorAdmin AdminUser? @relation(fields: [actorAdminId], references: [id], onDelete: SetNull)
+
+  @@index([resourceType, resourceId, createdAt(sort: Desc)])
+  @@index([actorAdminId, createdAt(sort: Desc)])
+  @@index([createdAt(sort: Desc)])
+  @@map("admin_audit_logs")
+}
