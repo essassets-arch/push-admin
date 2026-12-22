@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import request from 'supertest';
 import { RedisService } from '../src/common/redis/redis.service';
+import { classifyFcmError } from '../src/modules/firebase/firebase-messaging.service';
 import { MediaService } from '../src/modules/media/media.service';
 import {
   createTestApp,
@@ -447,5 +448,22 @@ describe('05 — Notification Types (TEXT, IMAGE, IMAGE_URL), Validation & Speci
     await request(ctx.app.getHttpServer())
       .get('/api/v1/media/notification-images/..%2Fpackage.json')
       .expect(400);
+
+    // Oversized image > 950 KB (above safe Android FCM 1 MB ceiling) rejected cleanly with 400 IMAGE_TOO_LARGE
+    const hugePng = Buffer.concat([validPng, Buffer.alloc(960 * 1024, 0)]);
+    const hugeRes = await request(ctx.app.getHttpServer())
+      .post('/api/v1/media/notification-images')
+      .set('Cookie', sess.cookieHeader)
+      .set('X-CSRF-Token', sess.csrfToken)
+      .set('Content-Type', 'image/png')
+      .send(hugePng)
+      .expect(400);
+    expect(hugeRes.body.code).toBe('IMAGE_TOO_LARGE');
+
+    // Uninstalled FID error classification marks permanent UNREGISTERED instead of transient
+    expect(classifyFcmError('messaging/installation-id-not-registered')).toEqual({
+      failureClass: 'PERMANENT_TOKEN',
+      tokenInvalidationStatus: 'UNREGISTERED',
+    });
   });
 });

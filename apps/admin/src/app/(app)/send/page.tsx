@@ -39,6 +39,7 @@ import {
   useToast,
 } from '@/components/ui/Primitives';
 import { ApiError, apiFetch, apiUploadNotificationImage } from '@/lib/api-client';
+import { optimizeNotificationImageForMobile } from '@/lib/image-optimize';
 import {
   formatIstDateTime,
   formatNumber,
@@ -152,12 +153,17 @@ function SendComposerContent() {
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [imageUrl, setImageUrl] = useState('');
+  const [debouncedPreviewImageUrl, setDebouncedPreviewImageUrl] = useState('');
   const [imagePreviewStatus, setImagePreviewStatus] = useState<'idle' | 'loaded' | 'error'>('idle');
   const [uploadingImage, setUploadingImage] = useState(false);
   const [dragActiveImage, setDragActiveImage] = useState(false);
   const [uploadedImageMeta, setUploadedImageMeta] = useState<{
     name: string;
+    originalBytes: number;
     sizeBytes: number;
+    width: number;
+    height: number;
+    wasOptimized: boolean;
   } | null>(null);
   const imageFileInputRef = React.useRef<HTMLInputElement | null>(null);
   const [category, setCategory] = useState('general');
@@ -290,56 +296,56 @@ function SendComposerContent() {
     return Number.isNaN(d.getTime()) ? null : d.toISOString();
   }, [scheduleDateIst, scheduleTimeIst]);
 
-  // Reset image preview state whenever imageUrl changes
+  // Debounce live preview image URL so typing never fires dozens of aborted network requests
   useEffect(() => {
     setImagePreviewStatus('idle');
+    const trimmed = imageUrl.trim();
+    if (!trimmed) {
+      setDebouncedPreviewImageUrl('');
+      return;
+    }
+    const timer = setTimeout(() => {
+      setDebouncedPreviewImageUrl(trimmed);
+    }, 350);
+    return () => clearTimeout(timer);
   }, [imageUrl, notificationType]);
 
   const handleNotificationImageFile = useCallback(
     async (file: File | null | undefined) => {
       if (!file) return;
-      const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
-      const lowerName = file.name.toLowerCase();
-      const extLooksOk =
-        lowerName.endsWith('.jpg') ||
-        lowerName.endsWith('.jpeg') ||
-        lowerName.endsWith('.png') ||
-        lowerName.endsWith('.webp');
-      if (!allowedTypes.includes(file.type) && !extLooksOk) {
-        pushToast({
-          type: 'error',
-          title: 'Unsupported image format',
-          message: 'Please choose a JPG, PNG, or WebP image file.',
-        });
-        return;
-      }
-      if (file.size > 2 * 1024 * 1024) {
-        pushToast({
-          type: 'error',
-          title: 'Image is too large',
-          message: 'Maximum image size is 2 MB (recommended under 1 MB for fast mobile display).',
-        });
-        return;
-      }
-
       setUploadingImage(true);
       try {
-        const res = await apiUploadNotificationImage(file);
+        // Automatically resize & compress to <= 450 KB mobile-ready JPEG (Android FCM hard cap is 1 MB)
+        const optimized = await optimizeNotificationImageForMobile(file);
+        const res = await apiUploadNotificationImage(optimized.file);
         setImageUrl(res.url);
-        setUploadedImageMeta({ name: file.name, sizeBytes: res.sizeBytes });
+        setDebouncedPreviewImageUrl(res.url);
+        setUploadedImageMeta({
+          name: file.name,
+          originalBytes: optimized.originalBytes,
+          sizeBytes: res.sizeBytes,
+          width: optimized.width,
+          height: optimized.height,
+          wasOptimized: optimized.wasOptimized,
+        });
         setImagePreviewStatus('idle');
+        const origKb = Math.round(optimized.originalBytes / 1024);
+        const finalKb = Math.round(res.sizeBytes / 1024);
         pushToast({
           type: 'success',
-          title: 'Image uploaded',
-          message: res.recommendSmaller
-            ? 'Uploaded cleanly. Tip: images under 1 MB load fastest on mobile networks.'
-            : 'Promotional image ready and added to the live preview.',
+          title: 'Image uploaded & ready for mobile',
+          message: optimized.wasOptimized
+            ? `Auto-optimized ${origKb} KB → ${finalKb} KB (${optimized.width}×${optimized.height}) so Android & iOS display the full banner.`
+            : `Uploaded ${finalKb} KB (${optimized.width}×${optimized.height}) and added to the live preview.`,
         });
       } catch (err) {
         pushToast({
           type: 'error',
-          title: 'Upload failed',
-          message: err instanceof ApiError ? err.message : 'Could not upload promotional image.',
+          title: 'Image upload failed',
+          message:
+            err instanceof ApiError || err instanceof Error
+              ? err.message
+              : 'Could not upload promotional image.',
         });
       } finally {
         setUploadingImage(false);
@@ -776,10 +782,12 @@ function SendComposerContent() {
               {(targetMode === 'SINGLE_GAME' || targetMode === 'TOPIC') && (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#334155]">
+                    <label htmlFor="send-select-game" className="mb-1 block text-xs font-semibold text-[#334155]">
                       Select Game
                     </label>
                     <select
+                      id="send-select-game"
+                      name="targetGameId"
                       value={selectedGameIds[0] || ''}
                       onChange={(e) => setSelectedGameIds(e.target.value ? [e.target.value] : [])}
                       className="h-9 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm"
@@ -793,7 +801,7 @@ function SendComposerContent() {
                   </div>
                   {targetMode === 'TOPIC' && (
                     <div>
-                      <label className="mb-1 block text-xs font-semibold text-[#334155]">
+                      <label htmlFor="send-topic-suffix" className="mb-1 block text-xs font-semibold text-[#334155]">
                         Game Topic Suffix
                       </label>
                       <div className="flex h-9 overflow-hidden rounded-lg border border-[#CBD5E1]">
@@ -801,6 +809,8 @@ function SendComposerContent() {
                           {`ess_game_${activeSingleGame?.slug || 'game'}_`}
                         </span>
                         <input
+                          id="send-topic-suffix"
+                          name="topicSuffix"
                           value={topicSuffix}
                           onChange={(e) => setTopicSuffix(e.target.value)}
                           placeholder="announcements"
@@ -1074,6 +1084,9 @@ function SendComposerContent() {
             </div>
             <div className="flex flex-col gap-2.5 sm:flex-row">
               <select
+                id="send-template-select"
+                name="templateId"
+                aria-label="Start from a notification template"
                 value={selectedTemplateId}
                 onChange={(e) => {
                   setSelectedTemplateId(e.target.value);
@@ -1132,9 +1145,9 @@ function SendComposerContent() {
 
             {/* Notification Type Selector */}
             <div className="mb-5">
-              <label className="mb-2 block text-xs font-semibold text-[#334155]">
+              <p className="mb-2 block text-xs font-semibold text-[#334155]">
                 Notification Type *
-              </label>
+              </p>
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3" role="radiogroup" aria-label="Notification Type">
                 {NOTIFICATION_TYPE_OPTIONS.map((opt) => {
                   const active = notificationType === opt.key;
@@ -1186,83 +1199,43 @@ function SendComposerContent() {
             </div>
 
             <div className="space-y-4">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-[#334155]">
-                  Campaign Name * <span className="font-normal text-[#64748B]">(internal studio label)</span>
-                </label>
-                <input
-                  value={campaignName}
-                  onChange={(e) => setCampaignName(e.target.value)}
-                  maxLength={140}
-                  placeholder="e.g. Weekend Bonus Drop - InkClash"
-                  className="h-9 w-full rounded-lg border border-[#CBD5E1] px-3 text-sm"
-                />
-              </div>
-
-              <div>
-                <div className="mb-1 flex items-center justify-between">
-                  <label className="text-xs font-semibold text-[#334155]">Notification Title *</label>
-                  <span
-                    className={`font-mono text-[11px] tabular-nums ${
-                      title.length > 45 ? 'text-[#B45309]' : 'text-[#64748B]'
-                    }`}
-                  >
-                    {title.length} / 120 (ideal ≤ 45)
-                  </span>
-                </div>
-                <input
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  maxLength={120}
-                  placeholder="Your daily bonus coins are waiting!"
-                  className="h-9 w-full rounded-lg border border-[#CBD5E1] px-3 text-sm"
-                />
-              </div>
-
-              <div>
-                <div className="mb-1 flex items-center justify-between">
-                  <label className="text-xs font-semibold text-[#334155]">Notification Body *</label>
-                  <span
-                    className={`font-mono text-[11px] tabular-nums ${
-                      body.length > 140 ? 'text-[#B45309]' : 'text-[#64748B]'
-                    }`}
-                  >
-                    {body.length} / 500 (ideal ≤ 120)
-                  </span>
-                </div>
-                <textarea
-                  rows={3}
-                  value={body}
-                  onChange={(e) => setBody(e.target.value)}
-                  maxLength={500}
-                  placeholder="Jump back in and claim your streak reward before tonight."
-                  className="w-full rounded-lg border border-[#CBD5E1] p-3 text-sm"
-                />
-              </div>
-
-              {/* Dynamic Image Upload + Image URL & Click Destination Fields */}
+              {/* Dynamic Image Upload + Image URL & Click Destination Fields (placed immediately under Notification Type so it appears above the fold!) */}
               {showImageField && (
-                <div className="space-y-4 rounded-xl border border-[#DBEAFE] bg-[#F8FAFC] p-4">
-                  {/* Direct Image Upload Dropzone */}
+                <div className="space-y-4 rounded-xl border border-[#BFDBFE] bg-[#F8FAFC] p-4">
+                  {/* Direct Image Upload Dropzone — entire box is clickable AND drag-and-drop */}
                   <div>
                     <div className="mb-1.5 flex items-center justify-between">
-                      <label className="text-xs font-semibold text-[#0F172A]">
+                      <label htmlFor="send-image-upload-input" className="text-xs font-semibold text-[#0F172A]">
                         Upload Promotional Image
                       </label>
                       <span className="text-[11px] text-[#64748B]">
-                        JPG, PNG, WebP · Max 2 MB
+                        JPG, PNG, WebP · Auto-optimized for Android & iOS
                       </span>
                     </div>
 
                     <input
+                      id="send-image-upload-input"
+                      name="promotionalImageFile"
                       ref={imageFileInputRef}
                       type="file"
-                      accept="image/jpeg,image/png,image/webp"
+                      accept="image/jpeg,image/png,image/webp,image/gif"
                       className="hidden"
                       onChange={(e) => void handleNotificationImageFile(e.target.files?.[0])}
                     />
 
                     <div
+                      role="button"
+                      tabIndex={0}
+                      aria-label="Upload promotional banner image"
+                      onClick={() => {
+                        if (!uploadingImage) imageFileInputRef.current?.click();
+                      }}
+                      onKeyDown={(e) => {
+                        if ((e.key === 'Enter' || e.key === ' ') && !uploadingImage) {
+                          e.preventDefault();
+                          imageFileInputRef.current?.click();
+                        }
+                      }}
                       onDragOver={(e) => {
                         e.preventDefault();
                         setDragActiveImage(true);
@@ -1273,22 +1246,36 @@ function SendComposerContent() {
                         setDragActiveImage(false);
                         void handleNotificationImageFile(e.dataTransfer.files?.[0]);
                       }}
-                      className={`flex flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-4 text-center transition-colors ${
+                      className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-4 text-center transition-colors ${
                         dragActiveImage
                           ? 'border-[#1D4ED8] bg-[#EFF6FF]'
-                          : 'border-[#CBD5E1] bg-white hover:border-[#94A3B8]'
+                          : 'border-[#CBD5E1] bg-white hover:border-[#1D4ED8]/60 hover:bg-[#FAFBFD]'
                       }`}
                     >
-                      <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#EFF6FF] text-[#1D4ED8]">
-                        <Upload className="h-4 w-4" />
-                      </div>
-                      <p className="mt-2 text-xs font-semibold text-[#0F172A]">
+                      {imageUrlTrimmed && imageUrlIsValidHttps && imagePreviewStatus !== 'error' ? (
+                        <div className="mb-2.5 w-full max-w-sm overflow-hidden rounded-lg border border-[#E4E8F0] bg-[#F1F5F9]">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={debouncedPreviewImageUrl || imageUrlTrimmed}
+                            alt="Uploaded promotional banner"
+                            referrerPolicy="no-referrer"
+                            className="aspect-[2/1] max-h-32 w-full object-cover"
+                          />
+                        </div>
+                      ) : (
+                        <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#EFF6FF] text-[#1D4ED8]">
+                          <Upload className="h-4 w-4" />
+                        </div>
+                      )}
+                      <p className="mt-1.5 text-xs font-semibold text-[#0F172A]">
                         {uploadingImage
-                          ? 'Uploading promotional image...'
-                          : 'Drag & drop a banner image here, or choose from your device'}
+                          ? 'Optimizing & uploading image for mobile...'
+                          : imageUrlTrimmed
+                            ? 'Click anywhere here or drop a new file to replace the banner'
+                            : 'Click here or drag & drop a banner image from your device'}
                       </p>
                       <p className="mt-0.5 text-[11px] text-[#64748B]">
-                        Recommended 2:1 landscape (1024 × 512 px) under 1 MB for crisp expanded notifications.
+                        Any size up to 15 MB is automatically resized to crisp 1024 × 512 px (&lt; 450 KB) so phones always display the image.
                       </p>
                       <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
                         <Button
@@ -1296,7 +1283,10 @@ function SendComposerContent() {
                           variant="secondary"
                           size="sm"
                           loading={uploadingImage}
-                          onClick={() => imageFileInputRef.current?.click()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            imageFileInputRef.current?.click();
+                          }}
                         >
                           <Upload className="h-3.5 w-3.5" />{' '}
                           {imageUrlTrimmed ? 'Replace Image' : 'Upload Image'}
@@ -1307,8 +1297,10 @@ function SendComposerContent() {
                             variant="ghost"
                             size="sm"
                             disabled={uploadingImage}
-                            onClick={() => {
+                            onClick={(e) => {
+                              e.stopPropagation();
                               setImageUrl('');
+                              setDebouncedPreviewImageUrl('');
                               setUploadedImageMeta(null);
                               setImagePreviewStatus('idle');
                             }}
@@ -1319,8 +1311,9 @@ function SendComposerContent() {
                       </div>
                       {uploadedImageMeta && imageUrlTrimmed && (
                         <p className="mt-2 text-[11px] font-medium text-[#15803D]">
-                          Uploaded: {uploadedImageMeta.name} (
-                          {(uploadedImageMeta.sizeBytes / 1024).toFixed(0)} KB)
+                          {uploadedImageMeta.wasOptimized
+                            ? `Ready for Android & iOS · Optimized ${Math.round(uploadedImageMeta.originalBytes / 1024)} KB → ${Math.round(uploadedImageMeta.sizeBytes / 1024)} KB (${uploadedImageMeta.width}×${uploadedImageMeta.height})`
+                            : `Ready for Android & iOS · ${uploadedImageMeta.name} (${Math.round(uploadedImageMeta.sizeBytes / 1024)} KB)`}
                         </p>
                       )}
                     </div>
@@ -1329,7 +1322,7 @@ function SendComposerContent() {
                   {/* Or Paste External HTTPS Image URL */}
                   <div>
                     <div className="mb-1 flex items-center justify-between">
-                      <label className="text-xs font-semibold text-[#0F172A]">
+                      <label htmlFor="send-image-url" className="text-xs font-semibold text-[#0F172A]">
                         Promotional Image URL *{' '}
                         <span className="font-normal text-[#64748B]">
                           (auto-filled on upload, or paste any public HTTPS link)
@@ -1346,6 +1339,8 @@ function SendComposerContent() {
                       )}
                     </div>
                     <input
+                      id="send-image-url"
+                      name="imageUrl"
                       type="url"
                       value={imageUrl}
                       onChange={(e) => {
@@ -1364,7 +1359,7 @@ function SendComposerContent() {
                   {showClickUrlField && (
                     <div>
                       <div className="mb-1 flex items-center justify-between">
-                        <label className="text-xs font-semibold text-[#0F172A]">
+                        <label htmlFor="send-click-url" className="text-xs font-semibold text-[#0F172A]">
                           Click URL or In-Game Destination *
                         </label>
                         {clickUrlTrimmed && (
@@ -1382,6 +1377,8 @@ function SendComposerContent() {
                         )}
                       </div>
                       <input
+                        id="send-click-url"
+                        name="clickUrl"
                         value={clickUrl}
                         onChange={(e) => setClickUrl(e.target.value)}
                         placeholder="https://emperorsmartsolutions.com/offer  or  essgame://rewards"
@@ -1399,10 +1396,76 @@ function SendComposerContent() {
                 </div>
               )}
 
+              <div>
+                <label htmlFor="send-campaign-name" className="mb-1 block text-xs font-semibold text-[#334155]">
+                  Campaign Name * <span className="font-normal text-[#64748B]">(internal studio label)</span>
+                </label>
+                <input
+                  id="send-campaign-name"
+                  name="campaignName"
+                  value={campaignName}
+                  onChange={(e) => setCampaignName(e.target.value)}
+                  maxLength={140}
+                  placeholder="e.g. Weekend Bonus Drop - InkClash"
+                  className="h-9 w-full rounded-lg border border-[#CBD5E1] px-3 text-sm"
+                />
+              </div>
+
+              <div>
+                <div className="mb-1 flex items-center justify-between">
+                  <label htmlFor="send-notification-title" className="text-xs font-semibold text-[#334155]">
+                    Notification Title *
+                  </label>
+                  <span
+                    className={`font-mono text-[11px] tabular-nums ${
+                      title.length > 45 ? 'text-[#B45309]' : 'text-[#64748B]'
+                    }`}
+                  >
+                    {title.length} / 120 (ideal ≤ 45)
+                  </span>
+                </div>
+                <input
+                  id="send-notification-title"
+                  name="notificationTitle"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  maxLength={120}
+                  placeholder="Your daily bonus coins are waiting!"
+                  className="h-9 w-full rounded-lg border border-[#CBD5E1] px-3 text-sm"
+                />
+              </div>
+
+              <div>
+                <div className="mb-1 flex items-center justify-between">
+                  <label htmlFor="send-notification-body" className="text-xs font-semibold text-[#334155]">
+                    Notification Body *
+                  </label>
+                  <span
+                    className={`font-mono text-[11px] tabular-nums ${
+                      body.length > 140 ? 'text-[#B45309]' : 'text-[#64748B]'
+                    }`}
+                  >
+                    {body.length} / 500 (ideal ≤ 120)
+                  </span>
+                </div>
+                <textarea
+                  id="send-notification-body"
+                  name="notificationBody"
+                  rows={3}
+                  value={body}
+                  onChange={(e) => setBody(e.target.value)}
+                  maxLength={500}
+                  placeholder="Jump back in and claim your streak reward before tonight."
+                  className="w-full rounded-lg border border-[#CBD5E1] p-3 text-sm"
+                />
+              </div>
+
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#334155]">Category</label>
+                  <label htmlFor="send-category" className="mb-1 block text-xs font-semibold text-[#334155]">Category</label>
                   <select
+                    id="send-category"
+                    name="category"
                     value={category}
                     onChange={(e) => setCategory(e.target.value)}
                     className="h-9 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm"
@@ -1415,8 +1478,10 @@ function SendComposerContent() {
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#334155]">Language</label>
+                  <label htmlFor="send-language" className="mb-1 block text-xs font-semibold text-[#334155]">Language</label>
                   <select
+                    id="send-language"
+                    name="language"
                     value={language}
                     onChange={(e) => setLanguage(e.target.value)}
                     className="h-9 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm"
@@ -1427,8 +1492,10 @@ function SendComposerContent() {
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#334155]">Priority</label>
+                  <label htmlFor="send-priority" className="mb-1 block text-xs font-semibold text-[#334155]">Priority</label>
                   <select
+                    id="send-priority"
+                    name="priority"
                     value={priority}
                     onChange={(e) => setPriority(e.target.value as 'HIGH' | 'NORMAL')}
                     className="h-9 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm"
@@ -1630,16 +1697,21 @@ function SendComposerContent() {
                         <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                         <span>Could not load image preview. Confirm the URL points directly to an image.</span>
                       </div>
-                    ) : (
+                    ) : debouncedPreviewImageUrl && isSafePublicHttpsUrl(debouncedPreviewImageUrl) ? (
                       /* eslint-disable-next-line @next/next/no-img-element */
                       <img
-                        src={imageUrlTrimmed}
+                        src={debouncedPreviewImageUrl}
                         alt="Expanded notification banner preview"
                         referrerPolicy="no-referrer"
                         onLoad={() => setImagePreviewStatus('loaded')}
                         onError={() => setImagePreviewStatus('error')}
                         className="aspect-[2/1] w-full object-cover"
                       />
+                    ) : (
+                      <div className="flex flex-col items-center justify-center gap-1 px-3 py-6 text-center text-[11px] text-[#64748B]">
+                        <ImageIcon className="h-5 w-5 text-[#94A3B8]" />
+                        <span>Loading banner preview...</span>
+                      </div>
                     )}
                   </div>
                 )}

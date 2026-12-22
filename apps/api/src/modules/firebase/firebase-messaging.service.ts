@@ -53,6 +53,8 @@ export function classifyFcmError(errorCode?: string): {
   const code = (errorCode || '').toLowerCase();
   if (
     code.includes('registration-token-not-registered') ||
+    code.includes('installation-id-not-registered') ||
+    code.includes('not-registered') ||
     code.includes('unregistered') ||
     code.includes('not-found')
   ) {

@@ -6,8 +6,8 @@ import type { AuthenticatedAdmin } from '../../common/decorators/auth.decorators
 import { getAppEnv } from '../../config/env';
 import { AuditService } from '../audit/audit.service';
 
-export const MAX_NOTIFICATION_IMAGE_BYTES = 2 * 1024 * 1024; // 2 MB hard cap
-export const RECOMMENDED_MAX_IMAGE_BYTES = 1 * 1024 * 1024; // 1 MB FCM sweet spot
+export const MAX_NOTIFICATION_IMAGE_BYTES = 950 * 1024; // 950 KB hard cap (strictly below Android FCM's 1 MB / 1,048,576-byte drop ceiling!)
+export const RECOMMENDED_MAX_IMAGE_BYTES = 500 * 1024; // 500 KB fast mobile sweet spot
 const SAFE_IMAGE_FILENAME_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|webp)$/i;
 
@@ -89,7 +89,8 @@ export class MediaService {
     if (rawBuffer.length > MAX_NOTIFICATION_IMAGE_BYTES) {
       throw new BadRequestException({
         code: 'IMAGE_TOO_LARGE',
-        message: 'Image exceeds the 2 MB upload limit. Please compress it under 2 MB (ideal <= 1 MB).',
+        message:
+          'Notification images must be under 950 KB so Android and iOS always display the expanded banner.',
       });
     }
 

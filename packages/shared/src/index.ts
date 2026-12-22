@@ -204,6 +204,10 @@ export function isSafePublicHttpsUrl(rawUrl: string): boolean {
     if (u.protocol !== 'https:') return false;
     const host = u.hostname.toLowerCase();
     if (
+      !host ||
+      !host.includes('.') ||
+      host.startsWith('.') ||
+      host.endsWith('.') ||
       host === 'localhost' ||
       host === '127.0.0.1' ||
       host === '::1' ||

@@ -18,6 +18,7 @@ import {
   useToast,
 } from '@/components/ui/Primitives';
 import { ApiError, apiFetch, apiUploadNotificationImage } from '@/lib/api-client';
+import { optimizeNotificationImageForMobile } from '@/lib/image-optimize';
 import { formatIstDateTime, humanStatusLabel, languageLabel } from '@/lib/format';
 import type { GameListItem, NotificationType, PaginationMeta, TemplateItem } from '@/lib/types';
 
@@ -518,24 +519,24 @@ export default function TemplatesPage() {
                     onChange={async (e) => {
                       const f = e.target.files?.[0];
                       if (!f) return;
-                      if (f.size > 2 * 1024 * 1024) {
-                        pushToast({
-                          type: 'error',
-                          title: 'Image too large',
-                          message: 'Maximum size is 2 MB.',
-                        });
-                        return;
-                      }
                       setUploadingTemplateImage(true);
                       try {
-                        const res = await apiUploadNotificationImage(f);
+                        const opt = await optimizeNotificationImageForMobile(f);
+                        const res = await apiUploadNotificationImage(opt.file);
                         setFormImageUrl(res.url);
-                        pushToast({ type: 'success', title: 'Image uploaded' });
+                        pushToast({
+                          type: 'success',
+                          title: 'Image uploaded & mobile-optimized',
+                          message: `${Math.round(res.sizeBytes / 1024)} KB (${opt.width}×${opt.height}) ready for Android & iOS.`,
+                        });
                       } catch (err) {
                         pushToast({
                           type: 'error',
                           title: 'Upload failed',
-                          message: err instanceof ApiError ? err.message : 'Could not upload image.',
+                          message:
+                            err instanceof ApiError || err instanceof Error
+                              ? err.message
+                              : 'Could not upload image.',
                         });
                       } finally {
                         setUploadingTemplateImage(false);

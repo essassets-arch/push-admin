@@ -41,6 +41,7 @@ test('template variable validator extracts valid vars and rejects malformed/XSS 
 
 test('SSRF and deep-link validators reject dangerous URLs and allow valid ones', () => {
   assert.equal(isSafePublicHttpsUrl('https://cdn.emperorsmartsolutions.com/push/banner.png'), true);
+  assert.equal(isSafePublicHttpsUrl('https://p'), false);
   assert.equal(isSafePublicHttpsUrl('http://127.0.0.1:4400/secret'), false);
   assert.equal(isSafePublicHttpsUrl('https://169.254.169.254/latest/meta-data/'), false);
   assert.equal(isSafePublicHttpsUrl('https://10.0.0.1/internal'), false);
