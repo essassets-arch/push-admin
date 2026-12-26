@@ -15,6 +15,7 @@ import {
 import { ADMIN_DEFAULT_TIMEZONE } from '@ess-push/shared';
 import { AuthenticatedAdmin } from '../../common/decorators/auth.decorators';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { RealtimeAnalyticsService } from '../../common/realtime/realtime-analytics.service';
 import { AuditService } from '../audit/audit.service';
 import { ImportStoreDownloadsDto } from './analytics.dto';
 
@@ -135,6 +136,7 @@ export class AnalyticsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
+    private readonly realtimeAnalytics: RealtimeAnalyticsService,
   ) {}
 
   resolveDateRange(filter: DateRangeFilter): { from: Date; to: Date; preset: string } {
@@ -1098,9 +1100,16 @@ export class AnalyticsService {
       requestId: meta.requestId,
     });
 
+    const totalDownloadsSum = resolvedRows.reduce((s, r) => s + r.downloads, 0);
+    this.realtimeAnalytics.publish({
+      eventType: 'downloads.updated',
+      gameId: resolvedRows.length === 1 ? resolvedRows[0].gameId : null,
+      summary: `Store downloads updated (${totalDownloadsSum.toLocaleString()} downloads recorded)`,
+    });
+
     return {
       importedCount: resolvedRows.length,
-      totalDownloadsSum: resolvedRows.reduce((s, r) => s + r.downloads, 0),
+      totalDownloadsSum,
     };
   }
 

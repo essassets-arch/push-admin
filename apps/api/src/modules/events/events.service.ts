@@ -2,11 +2,15 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException 
 import { Prisma } from '@prisma/client';
 import { AuthenticatedGameContext } from '../../common/decorators/auth.decorators';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { RealtimeAnalyticsService } from '../../common/realtime/realtime-analytics.service';
 import { IngestNotificationEventDto } from './events.dto';
 
 @Injectable()
 export class EventsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly realtimeAnalytics: RealtimeAnalyticsService,
+  ) {}
 
   /**
    * Deduplicated notification telemetry ingestion (`notification_received`, `notification_displayed`,
@@ -76,6 +80,20 @@ export class EventsService {
     await this.prisma.deviceInstallation
       .update({ where: { id: installation.id }, data: { lastActivityAt: new Date() } })
       .catch(() => undefined);
+
+    const eventLabel =
+      dto.eventType === 'notification_opened' || dto.eventType === 'notification_action_clicked'
+        ? 'Notification clicked by player'
+        : dto.eventType === 'notification_displayed'
+          ? 'Notification shown on device'
+          : 'Notification received on device';
+
+    this.realtimeAnalytics.publish({
+      eventType: 'telemetry.recorded',
+      gameId: game.id,
+      campaignId: dto.campaignId,
+      summary: eventLabel,
+    });
 
     return {
       recorded: true,

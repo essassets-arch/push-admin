@@ -16,6 +16,7 @@ import {
 import { appLogger } from '../../common/logger/app-logger';
 import { CryptoService } from '../../common/crypto/crypto.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { RealtimeAnalyticsService } from '../../common/realtime/realtime-analytics.service';
 import { RedisService } from '../../common/redis/redis.service';
 import { getAppEnv } from '../../config/env';
 import {
@@ -53,6 +54,7 @@ export class DeliveryService implements OnModuleInit, OnModuleDestroy {
     private readonly targetingService: TargetingService,
     private readonly firebaseMessaging: FirebaseMessagingService,
     private readonly cryptoService: CryptoService,
+    private readonly realtimeAnalytics: RealtimeAnalyticsService,
   ) {}
 
   resolveDecryptedPushTarget(inst: {
@@ -1067,6 +1069,12 @@ export class DeliveryService implements OnModuleInit, OnModuleDestroy {
             : ScheduleStatus.EXECUTED,
         executedAt: finalStatus === CampaignStatus.CANCELLED ? null : new Date(),
       },
+    });
+
+    this.realtimeAnalytics.publish({
+      eventType: 'delivery.updated',
+      campaignId,
+      summary: `Campaign delivery updated (${fcmAcceptedCount} accepted, ${failedCount} failed)`,
     });
 
     return {

@@ -19,6 +19,8 @@ import {
   Smartphone,
   Upload,
   UserMinus,
+  Wifi,
+  WifiOff,
 } from 'lucide-react';
 import {
   Bar,
@@ -44,6 +46,7 @@ import {
   useToast,
 } from '@/components/ui/Primitives';
 import { ApiError, apiFetch } from '@/lib/api-client';
+import { useAnalyticsRealtime } from '@/hooks/useAnalyticsRealtime';
 import { formatIstDateTime, formatNumber, formatPercent, humanStatusLabel } from '@/lib/format';
 import type {
   GameListItem,
@@ -137,6 +140,7 @@ export default function AnalyticsPage() {
   const [syncingStores, setSyncingStores] = useState(false);
   const [campaignStats, setCampaignStats] = useState<CampaignAnalyticsRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [realtimeEnabled, setRealtimeEnabled] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   // Record / Import Store Downloads Modal
@@ -162,10 +166,12 @@ export default function AnalyticsPage() {
       .catch(() => undefined);
   }, []);
 
-  const loadAnalytics = useCallback(async () => {
+  const loadAnalytics = useCallback(async (silent = false) => {
     if (preset === 'custom' && (!appliedCustomFrom || !appliedCustomTo)) return;
-    setLoading(true);
-    setError(null);
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const qs = new URLSearchParams({ preset });
       if (preset === 'custom') {
@@ -186,11 +192,24 @@ export default function AnalyticsPage() {
       setCampaignStats(cRes.items);
       if (sRes) setSyncStatus(sRes);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load analytics.');
+      if (!silent) {
+        setError(err instanceof Error ? err.message : 'Unable to load analytics.');
+      }
     } finally {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
     }
   }, [preset, appliedCustomFrom, appliedCustomTo, gameId, platform]);
+
+  const realtime = useAnalyticsRealtime({
+    enabled: realtimeEnabled,
+    gameId,
+    platform,
+    onUpdate: () => {
+      void loadAnalytics(true);
+    },
+  });
 
   const handleSelectPreset = (nextPreset: string) => {
     setCustomRangeError(null);
@@ -417,24 +436,84 @@ export default function AnalyticsPage() {
         subtitle={`${selectedGameName} · ${activePresetLabel} · ${activePlatformLabel} — Full journey from store downloads through confirmed clicks.`}
         breadcrumbs={[{ label: 'Overview', href: '/overview' }, { label: 'Analytics' }]}
         actions={
-          canRecordDownloads ? (
-            <div className="flex flex-wrap items-center gap-2">
-              {(syncStatus?.googlePlayConfigured || syncStatus?.appleConfigured) && (
-                <Button
-                  loading={syncingStores}
-                  onClick={() => void handleSyncStoresNow()}
-                >
-                  <RefreshCw className={`h-4 w-4 ${syncingStores ? 'animate-spin' : ''}`} />
-                  {syncingStores ? 'Syncing Stores...' : 'Sync Stores Now'}
-                </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setRealtimeEnabled((prev) => !prev)}
+              title={
+                realtime.lastEventSummary
+                  ? `Last live update: ${realtime.lastEventSummary}`
+                  : 'Toggle real-time live updates'
+              }
+              className={`inline-flex h-10 items-center gap-2 rounded-full border px-3.5 text-xs font-semibold transition-all cursor-pointer ${
+                realtime.status === 'connected'
+                  ? 'border-[#D3F4E0] bg-[#EDFBF3] text-[#15803D]'
+                  : realtime.status === 'paused'
+                    ? 'border-[#ECEEF5] bg-white text-[#5D657A] hover:text-[#0E1117]'
+                    : 'border-[#FDE8C0] bg-[#FFF8EB] text-[#B45309]'
+              }`}
+            >
+              {realtime.status === 'paused' ? (
+                <WifiOff className="h-3.5 w-3.5" />
+              ) : (
+                <span className="relative flex h-2 w-2">
+                  {realtime.status === 'connected' && (
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#22C55E] opacity-75" />
+                  )}
+                  <span
+                    className={`relative inline-flex h-2 w-2 rounded-full ${
+                      realtime.status === 'connected' ? 'bg-[#16A34A]' : 'bg-[#D97706]'
+                    }`}
+                  />
+                </span>
               )}
-              <Button variant="secondary" onClick={() => setDownloadsModalOpen(true)}>
-                <Plus className="h-4 w-4" /> Record Downloads
-              </Button>
-            </div>
-          ) : undefined
+              <span>
+                {realtime.status === 'connected'
+                  ? 'Live Updates'
+                  : realtime.status === 'paused'
+                    ? 'Live Paused'
+                    : realtime.status === 'reconnecting'
+                      ? 'Reconnecting...'
+                      : 'Connecting...'}
+              </span>
+              {realtime.eventCount > 0 && realtime.status === 'connected' && (
+                <span className="rounded-full bg-white/80 px-1.5 py-0.5 font-mono text-[10px] text-[#15803D]">
+                  {formatNumber(realtime.eventCount)}
+                </span>
+              )}
+            </button>
+
+            {canRecordDownloads && (
+              <>
+                {(syncStatus?.googlePlayConfigured || syncStatus?.appleConfigured) && (
+                  <Button
+                    loading={syncingStores}
+                    onClick={() => void handleSyncStoresNow()}
+                  >
+                    <RefreshCw className={`h-4 w-4 ${syncingStores ? 'animate-spin' : ''}`} />
+                    {syncingStores ? 'Syncing Stores...' : 'Sync Stores Now'}
+                  </Button>
+                )}
+                <Button variant="secondary" onClick={() => setDownloadsModalOpen(true)}>
+                  <Plus className="h-4 w-4" /> Record Downloads
+                </Button>
+              </>
+            )}
+          </div>
         }
       />
+
+      {realtime.lastEventSummary && realtime.lastEventAt && realtime.status === 'connected' && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#D3F4E0] bg-[#F3FDF7] px-4 py-2 text-xs text-[#15803D]">
+          <span className="flex items-center gap-2 font-medium">
+            <Wifi className="h-3.5 w-3.5 shrink-0" />
+            <span>Live update received: {realtime.lastEventSummary}</span>
+          </span>
+          <span className="font-mono text-[11px] text-[#16A34A]">
+            {formatIstDateTime(realtime.lastEventAt)}
+          </span>
+        </div>
+      )}
 
       {/* Unified Date + Platform + Game Filter Bar */}
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">

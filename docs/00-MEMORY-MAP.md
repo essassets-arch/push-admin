@@ -81,7 +81,7 @@ D:\push-admin\
 
 | Constant / Queue | Value | Rule |
 | :--- | :--- | :--- |
-| `API_PREFIX` | `/api/v1` | Strictly versioned REST API |
+| `API_PREFIX` | `/api/v1` | Strictly versioned REST API + authenticated WebSocket `/api/v1/ws/analytics` (native `ws` + Redis Pub/Sub `ess:realtime:analytics`) |
 | `DEVICE_AUTH_MODES` | `X-Firebase-AppCheck` (production primary) · `Authorization: Bearer ess_inst_*` (scoped 24h cred) · `X-ESS-Game-Key` HMAC · `X-ESS-Dev-Attestation` (non-prod only, hard-blocked in prod) | Zero static secrets in APKs; server-verified Firebase App ID + Redis nonce anti-replay |
 | `FIREBASE_ADMIN_SDK` | `firebase-admin@14.7.0` modular subpaths (`firebase-admin/app`, `messaging`, `app-check`) | Strict `FidMulticastMessage` (`fids[]`, `DeliveryChannel.FID`) vs `MulticastMessage` (`tokens[]`, `DeliveryChannel.TOKEN`) separation |
 | `ADMIN_DEFAULT_TZ` | `Asia/Kolkata` | Display timezone in Admin UI; **all DB timestamps stored in UTC** |

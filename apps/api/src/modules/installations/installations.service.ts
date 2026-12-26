@@ -20,6 +20,7 @@ import {
   AuthenticatedGameContext,
 } from '../../common/decorators/auth.decorators';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { RealtimeAnalyticsService } from '../../common/realtime/realtime-analytics.service';
 import { getAppEnv } from '../../config/env';
 import { AuditService } from '../audit/audit.service';
 import {
@@ -40,6 +41,7 @@ export class InstallationsService {
     private readonly prisma: PrismaService,
     private readonly cryptoService: CryptoService,
     private readonly auditService: AuditService,
+    private readonly realtimeAnalytics: RealtimeAnalyticsService,
   ) {}
 
   private assertInstallationScope(game: AuthenticatedGameContext, installationUuid: string): void {
@@ -287,6 +289,13 @@ export class InstallationsService {
       return upserted;
     });
 
+    this.realtimeAnalytics.publish({
+      eventType: 'installation.registered',
+      gameId: installation.gameId,
+      platform: installation.platform,
+      summary: `Device registered (${installation.platform === 'IOS' ? 'iOS' : 'Android'})`,
+    });
+
     return {
       id: installation.id,
       gameId: installation.gameId,
@@ -368,6 +377,13 @@ export class InstallationsService {
       return row;
     });
 
+    this.realtimeAnalytics.publish({
+      eventType: 'installation.updated',
+      gameId: game.id,
+      platform: updated.platform,
+      summary: 'Device token or permission updated',
+    });
+
     return {
       id: updated.id,
       installationUuid: updated.installationUuid,
@@ -415,6 +431,15 @@ export class InstallationsService {
       }),
       this.prisma.game.update({ where: { id: game.id }, data: { lastActivityAt: now } }),
     ]);
+
+    if (permission) {
+      this.realtimeAnalytics.publish({
+        eventType: 'installation.updated',
+        gameId: game.id,
+        platform: updated[0].platform,
+        summary: `Notification permission updated (${permission.toLowerCase()})`,
+      });
+    }
 
     return {
       id: updated[0].id,
@@ -514,6 +539,13 @@ export class InstallationsService {
         installationCredentialHash: null,
         installationCredentialExpiresAt: null,
       },
+    });
+
+    this.realtimeAnalytics.publish({
+      eventType: 'installation.unregistered',
+      gameId: game.id,
+      platform: existing.platform,
+      summary: 'Device unregistered from notifications',
     });
 
     return { revoked: true, unregistered: true, id: existing.id };

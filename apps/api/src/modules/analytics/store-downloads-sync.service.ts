@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import zlib from 'node:zlib';
 import { AuthenticatedAdmin } from '../../common/decorators/auth.decorators';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { RealtimeAnalyticsService } from '../../common/realtime/realtime-analytics.service';
 import { getAppEnv } from '../../config/env';
 import { AuditService } from '../audit/audit.service';
 
@@ -184,6 +185,7 @@ export class StoreDownloadsSyncService implements OnModuleInit, OnModuleDestroy 
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
+    private readonly realtimeAnalytics: RealtimeAnalyticsService,
   ) {}
 
   onModuleInit(): void {
@@ -304,6 +306,13 @@ export class StoreDownloadsSyncService implements OnModuleInit, OnModuleDestroy 
           ip: meta?.ip,
           userAgent: meta?.ua,
           requestId: meta?.requestId,
+        });
+      }
+
+      if (googlePlay.rowsUpserted > 0 || appleAppStore.rowsUpserted > 0) {
+        this.realtimeAnalytics.publish({
+          eventType: 'downloads.updated',
+          summary: `Store downloads synced (Play: ${googlePlay.downloadsSynced}, App Store: ${appleAppStore.downloadsSynced})`,
         });
       }
 
