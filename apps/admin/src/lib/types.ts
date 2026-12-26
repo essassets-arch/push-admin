@@ -600,9 +600,12 @@ export interface PublisherPerGameRow {
   androidDownloads: number | null;
   iosDownloads: number | null;
   totalRegistered: number;
-  uninstalledDevices?: number;
+  uninstalledDevices?: number | null;
+  unregisteredTokens?: number;
   registeredInRange: number;
   activeDevices: number;
+  activePlayers24h?: number;
+  activePlayers7d?: number;
   activeInRange: number;
   eligibleDevices: number;
   androidRegistered: number;
@@ -616,6 +619,7 @@ export interface PublisherPerGameRow {
   };
   messagesSubmitted: number;
   fcmAccepted: number;
+  confirmedDelivered?: number | null;
   failedSends: number;
   failedPermanent: number;
   failedTransient: number;
@@ -624,9 +628,11 @@ export interface PublisherPerGameRow {
   opened: number;
   actionClicked: number;
   clicked: number;
+  totalClicks?: number;
   rates: {
     allowedRatePct: number | null;
     fcmAcceptanceRatePct: number | null;
+    clickRateVsConfirmedDeliveredPct?: number | null;
     clickRateVsAcceptedPct: number | null;
     clickRateVsDisplayedPct: number | null;
   };
@@ -669,11 +675,16 @@ export interface PublisherAnalyticsResponse {
   };
   devices: {
     totalRegistered: number;
-    uninstalledDevices?: number;
+    confirmedUninstalls?: number | null;
+    uninstalledDevices?: number | null;
     registeredInRange: number;
     activeDevices: number;
+    activePlayers24h?: number;
+    activePlayers7d?: number;
+    activePlayers30d?: number;
     activeInRange: number;
     eligibleDevices: number;
+    ineligibleDevices?: number;
     androidRegistered: number;
     iosRegistered: number;
     androidEligible: number;
@@ -685,6 +696,7 @@ export interface PublisherAnalyticsResponse {
       notDetermined: number;
       unknown: number;
       optInRatePct: number | null;
+      deniedRatePct?: number | null;
     };
     tokenHealth: {
       valid: number;
@@ -699,8 +711,14 @@ export interface PublisherAnalyticsResponse {
     };
   };
   notifications: {
+    totalCampaigns?: number;
+    targetedRecipients?: number;
     submitted: number;
     fcmAccepted: number;
+    confirmedDelivered?: number | null;
+    confirmedDeliveredRaw?: number;
+    impressions?: number | null;
+    pending?: number;
     failed: number;
     failedPermanent: number;
     failedTransient: number;
@@ -709,13 +727,20 @@ export interface PublisherAnalyticsResponse {
     opened: number;
     actionClicked: number;
     clicked: number;
+    uniqueClicks?: number;
+    totalClicks?: number;
+    deliveredButNotClicked?: number | null;
+    acceptedNotClicked?: number;
     rates: {
       registeredVsDownloadsPct: number | null;
       allowedVsRegisteredPct: number | null;
+      deniedVsRegisteredPct?: number | null;
       eligibleVsRegisteredPct: number | null;
       fcmAcceptanceRatePct: number | null;
+      deliveryRatePct?: number | null;
       receivedVsAcceptedPct: number | null;
       displayedVsAcceptedPct: number | null;
+      clickRateVsConfirmedDeliveredPct?: number | null;
       clickRateVsAcceptedPct: number | null;
       clickRateVsDisplayedPct: number | null;
     };

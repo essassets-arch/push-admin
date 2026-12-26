@@ -60,19 +60,45 @@ describe('07 — Publisher Analytics Funnel, Store Downloads Import & Device Bre
     expect(res.body.storeDownloads.hasStoreData).toBe(false);
     expect(res.body.storeDownloads.totalDownloads).toBeNull();
     expect(res.body.devices).toHaveProperty('totalRegistered');
-    expect(res.body.devices).toHaveProperty('uninstalledDevices');
-    expect(res.body.devices).toHaveProperty('activeDevices');
+    expect(res.body.devices.confirmedUninstalls).toBeNull();
+    expect(res.body.devices.uninstalledDevices).toBeNull();
+    expect(typeof res.body.devices.tokenHealth.unregistered).toBe('number');
+    expect(typeof res.body.devices.activeDevices).toBe('number');
+    expect(typeof res.body.devices.activePlayers24h).toBe('number');
+    expect(typeof res.body.devices.activePlayers7d).toBe('number');
+    expect(typeof res.body.devices.activePlayers30d).toBe('number');
+    expect(res.body.devices.activePlayers30d).toBeLessThanOrEqual(res.body.devices.totalRegistered);
     expect(res.body.devices).toHaveProperty('eligibleDevices');
     expect(res.body.devices.permissions).toHaveProperty('provisional');
     expect(res.body.notifications).toHaveProperty('submitted');
     expect(res.body.notifications).toHaveProperty('fcmAccepted');
+    expect(res.body.notifications).toHaveProperty('confirmedDelivered');
+    expect(res.body.notifications).toHaveProperty('uniqueClicks');
+    expect(res.body.notifications).toHaveProperty('deliveredButNotClicked');
     expect(res.body.notifications).toHaveProperty('received');
     expect(res.body.notifications).toHaveProperty('displayed');
     expect(res.body.notifications).toHaveProperty('clicked');
     expect(Array.isArray(res.body.perGame)).toBe(true);
     expect(res.body.perGame.length).toBe(1);
     expect(res.body.perGame[0].storeDownloads).toBeNull();
-    expect(typeof res.body.perGame[0].uninstalledDevices).toBe('number');
+    expect(res.body.perGame[0].uninstalledDevices).toBeNull();
+    expect(typeof res.body.perGame[0].unregisteredTokens).toBe('number');
+  });
+
+  it('supports extended 90d and all-time presets cleanly on /analytics/publisher', async () => {
+    const res90 = await request(ctx.app.getHttpServer())
+      .get(`/api/v1/analytics/publisher?preset=90d&gameId=${targetGame.id}`)
+      .set('Cookie', superCookie)
+      .expect(200);
+    expect(res90.body.range.preset).toBe('90d');
+    expect(res90.body.devices.confirmedUninstalls).toBeNull();
+
+    const resAll = await request(ctx.app.getHttpServer())
+      .get(`/api/v1/analytics/publisher?preset=all&gameId=${targetGame.id}`)
+      .set('Cookie', superCookie)
+      .expect(200);
+    expect(resAll.body.range.preset).toBe('all');
+    expect(typeof resAll.body.devices.totalRegistered).toBe('number');
   });
 
   it('imports Android & iOS store downloads idempotently and exposes platform-filtered totals', async () => {

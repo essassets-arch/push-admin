@@ -97,6 +97,17 @@ export function resolveOptionalIstDateRange(
     };
   }
 
+  if (rawPreset === '90d') {
+    const start = new Date(startOfIstTodayUtc.getTime() - 89 * 86_400_000);
+    return {
+      preset: '90d',
+      from: start,
+      to: endNow,
+      fromDate: toIstCalendarDate(start),
+      toDate: toIstCalendarDate(endNow),
+    };
+  }
+
   if (rawPreset === 'custom' || rawFrom || rawTo) {
     if (!rawFrom || !rawTo) {
       throw new BadRequestException({

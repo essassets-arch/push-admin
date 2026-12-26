@@ -10,13 +10,16 @@ import {
   Bell,
   BellOff,
   CheckCircle2,
+  Clock,
   Download,
-  Info,
   MousePointerClick,
   Plus,
   RefreshCw,
+  Send,
   ShieldCheck,
   Smartphone,
+  TrendingUp,
+  Unlink,
   Upload,
   UserMinus,
   Wifi,
@@ -49,7 +52,7 @@ import {
   appendDateRangeParams,
   createDateRangeState,
   DateRangeFilterBar,
-  DATE_RANGE_PRESETS,
+  EXTENDED_DATE_RANGE_PRESETS,
   type DateRangeValue,
 } from '@/components/ui/DateRangeFilterBar';
 import { ApiError, apiFetch } from '@/lib/api-client';
@@ -60,27 +63,6 @@ import type {
   PublisherAnalyticsResponse,
   StoreDownloadsSyncStatus,
 } from '@/lib/types';
-
-interface CampaignAnalyticsRow {
-  id: string;
-  name: string;
-  status: string;
-  targetGames: Array<{ id: string; name: string }>;
-  messagesSubmitted: number;
-  fcmAccepted: number;
-  failedSends: number;
-  deliveryTelemetryReceived: number;
-  notificationsDisplayed: number;
-  notificationsOpened: number;
-  notificationActionsClicked?: number;
-  submittedAt: string | null;
-  createdAt: string;
-  rates: {
-    fcmAcceptanceRatePct: number | null;
-    openRateVsFcmAcceptedPct: number | null;
-    openRateVsDisplayedPct: number | null;
-  };
-}
 
 const PLATFORMS = [
   { key: '', label: 'Android + iOS' },
@@ -103,11 +85,6 @@ function formatShortDate(dateStr: string | null | undefined): string {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 }
 
-function pctBarWidth(numerator: number, denominator: number): number {
-  if (denominator <= 0 || numerator <= 0) return 0;
-  return Math.min(100, Math.max(3, Math.round((numerator / denominator) * 100)));
-}
-
 export default function AnalyticsPage() {
   const { hasPermission } = useAuth();
   const { pushToast } = useToast();
@@ -121,7 +98,6 @@ export default function AnalyticsPage() {
   const [pub, setPub] = useState<PublisherAnalyticsResponse | null>(null);
   const [syncStatus, setSyncStatus] = useState<StoreDownloadsSyncStatus | null>(null);
   const [syncingStores, setSyncingStores] = useState(false);
-  const [campaignStats, setCampaignStats] = useState<CampaignAnalyticsRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [realtimeEnabled, setRealtimeEnabled] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -159,15 +135,13 @@ export default function AnalyticsPage() {
       if (gameId) qs.set('gameId', gameId);
       if (platform) qs.set('platform', platform);
 
-      const [pRes, cRes, sRes] = await Promise.all([
+      const [pRes, sRes] = await Promise.all([
         apiFetch<PublisherAnalyticsResponse>(`/analytics/publisher?${qs.toString()}`),
-        apiFetch<{ items: CampaignAnalyticsRow[] }>(`/analytics/campaigns?${qs.toString()}&limit=25`),
         apiFetch<StoreDownloadsSyncStatus>('/analytics/store-downloads/sync-status').catch(
           () => null,
         ),
       ]);
       setPub(pRes);
-      setCampaignStats(cRes.items);
       if (sRes) setSyncStatus(sRes);
     } catch (err) {
       if (!silent) {
@@ -348,8 +322,8 @@ export default function AnalyticsPage() {
   };
 
   const selectedGameName = useMemo(() => {
-    if (!gameId) return 'All games';
-    return gamesList.find((g) => g.id === gameId)?.name || 'Selected game';
+    if (!gameId) return 'All applications';
+    return gamesList.find((g) => g.id === gameId)?.name || 'Selected application';
   }, [gameId, gamesList]);
 
   const activePresetLabel = useMemo(() => {
@@ -358,7 +332,9 @@ export default function AnalyticsPage() {
         ? formatShortDate(dateRange.from)
         : `${formatShortDate(dateRange.from)} – ${formatShortDate(dateRange.to)}`;
     }
-    const base = DATE_RANGE_PRESETS.find((p) => p.key === dateRange.preset)?.label || 'Last 30 Days';
+    const base =
+      EXTENDED_DATE_RANGE_PRESETS.find((p) => p.key === dateRange.preset)?.label || 'Last 30 Days';
+    if (dateRange.preset === 'all') return base;
     if (pub?.storeDownloads.fromDate && pub?.storeDownloads.toDate) {
       const rangeText =
         pub.storeDownloads.fromDate === pub.storeDownloads.toDate
@@ -456,13 +432,14 @@ export default function AnalyticsPage() {
         </div>
       )}
 
-      {/* Unified Date + Platform + Game Filter Bar */}
+      {/* Unified Date + Platform + Application Filter Bar */}
       <DateRangeFilterBar
         value={dateRange}
         onChange={setDateRange}
+        extendedPresets
         defaultCustomEndDate={pub?.storeDownloads.latestAvailableDate}
         idPrefix="analytics-date"
-        className="mb-5"
+        className="mb-6"
         rightSlot={
           <>
             {dateRange.preset === 'custom' && pub?.storeDownloads.latestAvailableDate && (
@@ -496,12 +473,12 @@ export default function AnalyticsPage() {
             <select
               id="analytics-game-filter"
               name="analyticsGameId"
-              aria-label="Filter analytics by game"
+              aria-label="Filter analytics by application"
               value={gameId}
               onChange={(e) => setGameId(e.target.value)}
               className="h-10 rounded-full border border-[#ECEEF5] bg-white pr-8 pl-4 text-xs font-medium text-[#0E1117] shadow-[0_2px_8px_rgba(15,23,42,0.03)] focus:border-[#8B92F6]"
             >
-              <option value="">All Games</option>
+              <option value="">All Applications</option>
               {gamesList.map((g) => (
                 <option key={g.id} value={g.id}>
                   {g.name}
@@ -511,25 +488,6 @@ export default function AnalyticsPage() {
           </>
         }
       />
-
-      {/* Honest Funnel Separation Notice */}
-      <div className="mb-6 flex items-start gap-3 rounded-[22px] border border-[#DCE0FE] bg-[#F6F7FF] p-4 text-xs text-[#5D657A]">
-        <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#4F46E5]" />
-        <div className="space-y-1">
-          <p className="font-semibold text-[#0E1117]">Separate, Honest Publisher Metrics</p>
-          <p className="leading-relaxed">
-            <strong className="text-[#0E1117]">Store Downloads</strong> come strictly from Google Play
-            / App Store reports (shown as <strong>—</strong> when not yet imported).{' '}
-            <strong className="text-[#0E1117]">Registered Devices</strong>,{' '}
-            <strong className="text-[#0E1117]">Notification Allowed</strong>, and{' '}
-            <strong className="text-[#0E1117]">Eligible Devices</strong> are tracked separately.{' '}
-            <strong className="text-[#0E1117]">Accepted by Firebase</strong> does not guarantee phone
-            delivery—<strong className="text-[#0E1117]">Received</strong>,{' '}
-            <strong className="text-[#0E1117]">Displayed</strong>, and{' '}
-            <strong className="text-[#0E1117]">Clicked</strong> are counted strictly from app events.
-          </p>
-        </div>
-      </div>
 
       {loading && !pub ? (
         <div className="space-y-6">
@@ -546,21 +504,37 @@ export default function AnalyticsPage() {
       ) : error || !pub ? (
         <ErrorState message={error || 'Unable to load analytics.'} onRetry={() => void loadAnalytics()} />
       ) : (
-        <div className="space-y-6">
+        <div className="space-y-8">
           {/* ================================================================ */}
-          {/* SECTION 1: DOWNLOADS & INSTALLATIONS JOURNEY (4 HERO CARDS)      */}
+          {/* SECTION A: DOWNLOADS & DEVICES                                   */}
           {/* ================================================================ */}
-          <section aria-label="Downloads and Installations">
+          <section aria-label="Downloads and Devices">
+            <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
+              <div>
+                <h2 className="font-display text-sm font-bold tracking-wide text-[#0E1117] uppercase">
+                  Downloads &amp; Devices
+                </h2>
+                <p className="mt-0.5 text-xs text-[#8E95A9]">
+                  Store downloads are synced separately from registered devices and verified returning player activity.
+                </p>
+              </div>
+              {pub.storeDownloads.lastUpdatedAt && (
+                <span className="text-[11px] text-[#8E95A9]">
+                  Store sync: {formatIstDateTime(pub.storeDownloads.lastUpdatedAt)}
+                </span>
+              )}
+            </div>
+
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-              {/* 1. Store Downloads */}
+              {/* 1. Total Downloads */}
               <div className="flex flex-col justify-between rounded-[24px] border border-[#ECEEF5] bg-white p-5 shadow-[0_2px_14px_rgba(15,23,42,0.03)]">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-[13px] font-medium text-[#5D657A]">
-                    <Download className="h-4 w-4 text-[#6366F1]" />
-                    <span>Downloads</span>
+                    <Download className="h-4 w-4 text-[#4F46E5]" />
+                    <span>Total Downloads</span>
                   </div>
-                  {canRecordDownloads && (
-                    syncStatus?.googlePlayConfigured || syncStatus?.appleConfigured ? (
+                  {canRecordDownloads &&
+                    (syncStatus?.googlePlayConfigured || syncStatus?.appleConfigured ? (
                       <button
                         type="button"
                         disabled={syncingStores}
@@ -578,8 +552,7 @@ export default function AnalyticsPage() {
                       >
                         {pub.storeDownloads.hasStoreData ? 'Import' : '+ Connect'}
                       </button>
-                    )
-                  )}
+                    ))}
                 </div>
                 <div className="mt-4">
                   {pub.storeDownloads.rangeStatus === 'PENDING_STORE_REPORT' ? (
@@ -616,7 +589,7 @@ export default function AnalyticsPage() {
                     </>
                   ) : pub.storeDownloads.rangeStatus === 'NO_DATA_IN_RANGE' ? (
                     <>
-                      <div className="font-display text-[34px] leading-none font-semibold tracking-tight text-[#0E1117] tabular-nums">
+                      <div className="font-display text-[32px] leading-none font-semibold tracking-tight text-[#0E1117] tabular-nums">
                         0
                       </div>
                       <p className="mt-2 text-xs text-[#8E95A9]">
@@ -626,43 +599,44 @@ export default function AnalyticsPage() {
                           ` · Synced ${formatShortDate(pub.storeDownloads.earliestAvailableDate)} – ${formatShortDate(pub.storeDownloads.latestAvailableDate)}`}
                       </p>
                     </>
-                  ) : (
+                  ) : pub.storeDownloads.hasStoreData ? (
                     <>
-                      <div className="font-display text-[34px] leading-none font-semibold tracking-tight text-[#0E1117] tabular-nums">
+                      <div className="font-display text-[32px] leading-none font-semibold tracking-tight text-[#0E1117] tabular-nums">
                         {formatOptionalCount(pub.storeDownloads.totalDownloads)}
                       </div>
                       <p className="mt-2 text-xs text-[#8E95A9]">
-                        {pub.storeDownloads.hasStoreData ? (
-                          <>
-                            Play: {formatOptionalCount(pub.storeDownloads.androidDownloads)} · App
-                            Store: {formatOptionalCount(pub.storeDownloads.iosDownloads)}
-                            {pub.storeDownloads.latestAvailableDate &&
-                              pub.storeDownloads.toDate &&
-                              pub.storeDownloads.toDate > pub.storeDownloads.latestAvailableDate && (
-                                <span className="mt-0.5 block text-[11px] text-[#9DA4B8]">
-                                  Store reports finalized through{' '}
-                                  {formatShortDate(pub.storeDownloads.latestAvailableDate)}
-                                </span>
-                              )}
-                          </>
-                        ) : (
-                          'Store-reported downloads (Play / App Store)'
+                        Play: {formatOptionalCount(pub.storeDownloads.androidDownloads)} · App
+                        Store: {formatOptionalCount(pub.storeDownloads.iosDownloads)}
+                        {pub.storeDownloads.latestAvailableDate && (
+                          <span className="mt-0.5 block text-[11px] text-[#9DA4B8]">
+                            Store finalized through{' '}
+                            {formatShortDate(pub.storeDownloads.latestAvailableDate)}
+                          </span>
                         )}
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <div className="font-display text-[26px] leading-none font-semibold tracking-tight text-[#8E95A9]">
+                        Unavailable
+                      </div>
+                      <p className="mt-2 text-xs text-[#8E95A9]">
+                        Connect or import Play &amp; App Store download reports
                       </p>
                     </>
                   )}
                 </div>
               </div>
 
-              {/* 2. Installations */}
+              {/* 2. Registered Devices */}
               <Link
-                href={`/devices${gameId ? `?gameId=${gameId}` : ''}`}
+                href={`/devices${gameId || platform ? `?${new URLSearchParams({ ...(gameId ? { gameId } : {}), ...(platform ? { platform } : {}) }).toString()}` : ''}`}
                 className="group flex flex-col justify-between rounded-[24px] border border-[#ECEEF5] bg-white p-5 shadow-[0_2px_14px_rgba(15,23,42,0.03)] transition-all hover:-translate-y-0.5 hover:border-[#D7DCF4]"
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-[13px] font-medium text-[#5D657A]">
                     <Smartphone className="h-4 w-4 text-[#0E1117]" />
-                    <span>Installations</span>
+                    <span>Registered Devices</span>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <span className="rounded-full bg-[#EEF0FF] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#4F46E5] tabular-nums">
@@ -672,17 +646,92 @@ export default function AnalyticsPage() {
                   </div>
                 </div>
                 <div className="mt-4">
-                  <div className="font-display text-[34px] leading-none font-semibold tracking-tight text-[#0E1117] tabular-nums">
+                  <div className="font-display text-[32px] leading-none font-semibold tracking-tight text-[#0E1117] tabular-nums">
                     {formatNumber(pub.devices.totalRegistered)}
                   </div>
                   <p className="mt-2 text-xs text-[#8E95A9]">
-                    Total devices · Android: {formatNumber(pub.devices.androidRegistered)} · iOS:{' '}
+                    Android: {formatNumber(pub.devices.androidRegistered)} · iOS:{' '}
                     {formatNumber(pub.devices.iosRegistered)}
                   </p>
                 </div>
               </Link>
 
-              {/* 3. Notifications Allowed */}
+              {/* 3. Active Players (30d) — Verified Repeat Sessions / Heartbeats */}
+              <div className="flex flex-col justify-between rounded-[24px] border border-[#ECEEF5] bg-white p-5 shadow-[0_2px_14px_rgba(15,23,42,0.03)]">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-[13px] font-medium text-[#5D657A]">
+                    <Activity className="h-4 w-4 text-[#4F46E5]" />
+                    <span>Active Players (30d)</span>
+                  </div>
+                  <span className="rounded-full bg-[#F4F5FA] px-2.5 py-0.5 font-mono text-[10.5px] font-semibold text-[#5D657A] tabular-nums">
+                    24h: {formatNumber(pub.devices.activePlayers24h ?? 0)} · 7d:{' '}
+                    {formatNumber(pub.devices.activePlayers7d ?? 0)}
+                  </span>
+                </div>
+                <div className="mt-4">
+                  <div className="font-display text-[32px] leading-none font-semibold tracking-tight text-[#0E1117] tabular-nums">
+                    {formatNumber(pub.devices.activePlayers30d ?? pub.devices.activeDevices)}
+                  </div>
+                  <p className="mt-2 text-xs text-[#8E95A9]">
+                    Verified returning sessions on active installs ·{' '}
+                    {formatNumber(pub.devices.activeInRange)} in range
+                  </p>
+                </div>
+              </div>
+
+              {/* 4. Confirmed Uninstalls — Never Conflated With Unregistered Tokens */}
+              <div className="flex flex-col justify-between rounded-[24px] border border-[#ECEEF5] bg-white p-5 shadow-[0_2px_14px_rgba(15,23,42,0.03)]">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-[13px] font-medium text-[#5D657A]">
+                    <UserMinus className="h-4 w-4 text-[#8E95A9]" />
+                    <span>Confirmed Uninstalls</span>
+                  </div>
+                  <span className="rounded-full bg-[#F4F5FA] px-2.5 py-0.5 text-[10.5px] font-medium text-[#5D657A]">
+                    Store report
+                  </span>
+                </div>
+                <div className="mt-4">
+                  {pub.devices.confirmedUninstalls !== null &&
+                  pub.devices.confirmedUninstalls !== undefined ? (
+                    <div className="font-display text-[32px] leading-none font-semibold tracking-tight text-[#0E1117] tabular-nums">
+                      {formatNumber(pub.devices.confirmedUninstalls)}
+                    </div>
+                  ) : (
+                    <div className="font-display text-[26px] leading-none font-semibold tracking-tight text-[#8E95A9]">
+                      Unavailable
+                    </div>
+                  )}
+                  <p className="mt-2 text-xs text-[#8E95A9]">
+                    Store uninstall feed not enabled; expired tokens are tracked separately below
+                  </p>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* ================================================================ */}
+          {/* SECTION B: NOTIFICATION AUDIENCE                                 */}
+          {/* ================================================================ */}
+          <section aria-label="Notification Audience">
+            <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
+              <div>
+                <h2 className="font-display text-sm font-bold tracking-wide text-[#0E1117] uppercase">
+                  Notification Audience
+                </h2>
+                <p className="mt-0.5 text-xs text-[#8E95A9]">
+                  Current permission status and push eligibility snapshot across registered devices.
+                </p>
+              </div>
+              <Link
+                href={`/devices${gameId ? `?gameId=${gameId}` : ''}`}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#4F46E5] hover:underline"
+              >
+                Inspect All Devices <ArrowUpRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              {/* 1. Notifications Allowed */}
               <Link
                 href={`/devices?permissionStatus=GRANTED${gameId ? `&gameId=${gameId}` : ''}${platform ? `&platform=${platform}` : ''}`}
                 className="group flex flex-col justify-between rounded-[24px] border border-[#ECEEF5] bg-white p-5 shadow-[0_2px_14px_rgba(15,23,42,0.03)] transition-all hover:-translate-y-0.5 hover:border-[#D3F4E0]"
@@ -692,21 +741,53 @@ export default function AnalyticsPage() {
                     <Bell className="h-4 w-4 text-[#16A34A]" />
                     <span>Notifications Allowed</span>
                   </div>
-                  <span className="rounded-full bg-[#EDFBF3] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#15803D]">
+                  <span className="rounded-full bg-[#EDFBF3] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#15803D] tabular-nums">
                     {formatPercent(pub.devices.permissions.optInRatePct)}
                   </span>
                 </div>
                 <div className="mt-4">
-                  <div className="font-display text-[34px] leading-none font-semibold tracking-tight text-[#0E1117] tabular-nums">
+                  <div className="font-display text-[32px] leading-none font-semibold tracking-tight text-[#0E1117] tabular-nums">
                     {formatNumber(pub.devices.permissions.granted)}
                   </div>
                   <p className="mt-2 text-xs text-[#8E95A9]">
-                    Permission allowed · Denied: {formatNumber(pub.devices.permissions.denied)}
+                    {pub.devices.permissions.provisional > 0
+                      ? `Plus ${formatNumber(pub.devices.permissions.provisional)} quiet (iOS) · `
+                      : ''}
+                    Granted out of {formatNumber(pub.devices.totalRegistered)} registered
                   </p>
                 </div>
               </Link>
 
-              {/* 4. Ready to Notify */}
+              {/* 2. Notifications Denied */}
+              <Link
+                href={`/devices?permissionStatus=DENIED${gameId ? `&gameId=${gameId}` : ''}${platform ? `&platform=${platform}` : ''}`}
+                className="group flex flex-col justify-between rounded-[24px] border border-[#ECEEF5] bg-white p-5 shadow-[0_2px_14px_rgba(15,23,42,0.03)] transition-all hover:-translate-y-0.5 hover:border-[#FECACA]"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-[13px] font-medium text-[#5D657A]">
+                    <BellOff className="h-4 w-4 text-[#DC2626]" />
+                    <span>Notifications Denied</span>
+                  </div>
+                  <span className="rounded-full bg-[#FEF2F2] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#B91C1C] tabular-nums">
+                    {formatPercent(
+                      pub.devices.permissions.deniedRatePct ??
+                        (pub.devices.totalRegistered > 0
+                          ? (pub.devices.permissions.denied / pub.devices.totalRegistered) * 100
+                          : null),
+                    )}
+                  </span>
+                </div>
+                <div className="mt-4">
+                  <div className="font-display text-[32px] leading-none font-semibold tracking-tight text-[#0E1117] tabular-nums">
+                    {formatNumber(pub.devices.permissions.denied)}
+                  </div>
+                  <p className="mt-2 text-xs text-[#8E95A9]">
+                    Players who disabled alerts in device settings
+                  </p>
+                </div>
+              </Link>
+
+              {/* 3. Ready to Notify */}
               <Link
                 href={`/devices?status=ACTIVE${gameId ? `&gameId=${gameId}` : ''}${platform ? `&platform=${platform}` : ''}`}
                 className="group flex flex-col justify-between rounded-[24px] border border-[#ECEEF5] bg-white p-5 shadow-[0_2px_14px_rgba(15,23,42,0.03)] transition-all hover:-translate-y-0.5 hover:border-[#D7DCF4]"
@@ -716,314 +797,324 @@ export default function AnalyticsPage() {
                     <ShieldCheck className="h-4 w-4 text-[#4F46E5]" />
                     <span>Ready to Notify</span>
                   </div>
-                  <span className="rounded-full bg-[#EEF0FF] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#4F46E5]">
+                  <span className="rounded-full bg-[#EEF0FF] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#4F46E5] tabular-nums">
                     {formatPercent(pub.notifications.rates.eligibleVsRegisteredPct)}
                   </span>
                 </div>
                 <div className="mt-4">
-                  <div className="font-display text-[34px] leading-none font-semibold tracking-tight text-[#0E1117] tabular-nums">
+                  <div className="font-display text-[32px] leading-none font-semibold tracking-tight text-[#0E1117] tabular-nums">
                     {formatNumber(pub.devices.eligibleDevices)}
                   </div>
                   <p className="mt-2 text-xs text-[#8E95A9]">
-                    Still installed &amp; reachable · Uninstalls:{' '}
-                    {formatNumber(pub.devices.uninstalledDevices ?? pub.devices.tokenHealth.unregistered)}
+                    Android: {formatNumber(pub.devices.androidEligible)} · iOS:{' '}
+                    {formatNumber(pub.devices.iosEligible)} · Ineligible:{' '}
+                    {formatNumber(
+                      pub.devices.ineligibleDevices ??
+                        Math.max(0, pub.devices.totalRegistered - pub.devices.eligibleDevices),
+                    )}
+                  </p>
+                </div>
+              </Link>
+
+              {/* 4. Unregistered Tokens */}
+              <Link
+                href={`/devices?tokenStatus=UNREGISTERED${gameId ? `&gameId=${gameId}` : ''}${platform ? `&platform=${platform}` : ''}`}
+                className="group flex flex-col justify-between rounded-[24px] border border-[#ECEEF5] bg-white p-5 shadow-[0_2px_14px_rgba(15,23,42,0.03)] transition-all hover:-translate-y-0.5 hover:border-[#FDE8C0]"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-[13px] font-medium text-[#5D657A]">
+                    <Unlink className="h-4 w-4 text-[#B45309]" />
+                    <span>Unregistered Tokens</span>
+                  </div>
+                  <span className="rounded-full bg-[#FFF8EB] px-2.5 py-0.5 text-[10.5px] font-semibold text-[#B45309]">
+                    Not confirmed uninstalls
+                  </span>
+                </div>
+                <div className="mt-4">
+                  <div className="font-display text-[32px] leading-none font-semibold tracking-tight text-[#0E1117] tabular-nums">
+                    {formatNumber(pub.devices.tokenHealth.unregistered)}
+                  </div>
+                  <p className="mt-2 text-xs text-[#8E95A9]">
+                    Valid: {formatNumber(pub.devices.tokenHealth.valid)} · Invalid:{' '}
+                    {formatNumber(pub.devices.tokenHealth.invalid)} · Stale:{' '}
+                    {formatNumber(pub.devices.tokenHealth.stale)}
                   </p>
                 </div>
               </Link>
             </div>
 
-            {/* Compact Secondary Metric Strip (Active / Uninstalls / Denied / Reachable / Failed) */}
-            <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-5">
-              <div className="flex items-center justify-between rounded-[18px] border border-[#ECEEF5] bg-white px-4 py-3">
-                <span className="flex items-center gap-2 text-xs font-medium text-[#5D657A]">
-                  <Activity className="h-3.5 w-3.5 text-[#4F46E5]" /> Active Players (30d)
-                </span>
-                <span className="font-mono text-sm font-bold text-[#0E1117] tabular-nums">
-                  {formatNumber(pub.devices.activeDevices)}
-                </span>
+            {/* Compact Mutually-Exclusive Permission Distribution Bar */}
+            {pub.devices.totalRegistered > 0 && (
+              <div className="mt-4 rounded-[20px] border border-[#ECEEF5] bg-white px-5 py-3.5 shadow-[0_2px_10px_rgba(15,23,42,0.02)]">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold text-[#0E1117]">
+                    Permission Distribution
+                  </span>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px] text-[#5D657A]">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-2.5 w-2.5 rounded-full bg-[#22C55E]" />
+                      Allowed:{' '}
+                      <strong className="font-mono text-[#0E1117] tabular-nums">
+                        {formatNumber(pub.devices.permissions.granted)}
+                      </strong>
+                    </span>
+                    {pub.devices.permissions.provisional > 0 && (
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="h-2.5 w-2.5 rounded-full bg-[#7C83F7]" />
+                        Quiet (iOS):{' '}
+                        <strong className="font-mono text-[#0E1117] tabular-nums">
+                          {formatNumber(pub.devices.permissions.provisional)}
+                        </strong>
+                      </span>
+                    )}
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-2.5 w-2.5 rounded-full bg-[#F08080]" />
+                      Denied:{' '}
+                      <strong className="font-mono text-[#0E1117] tabular-nums">
+                        {formatNumber(pub.devices.permissions.denied)}
+                      </strong>
+                    </span>
+                    {pub.devices.permissions.notDetermined + pub.devices.permissions.unknown > 0 && (
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="h-2.5 w-2.5 rounded-full bg-[#CBD1E6]" />
+                        Unknown / Not Asked:{' '}
+                        <strong className="font-mono text-[#0E1117] tabular-nums">
+                          {formatNumber(
+                            pub.devices.permissions.notDetermined + pub.devices.permissions.unknown,
+                          )}
+                        </strong>
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className="mt-2.5 flex h-2.5 w-full overflow-hidden rounded-full bg-[#F1F3F9]">
+                  {pub.devices.permissions.granted > 0 && (
+                    <div
+                      className="h-full bg-[#22C55E] transition-all duration-500"
+                      style={{
+                        width: `${(pub.devices.permissions.granted / pub.devices.totalRegistered) * 100}%`,
+                      }}
+                    />
+                  )}
+                  {pub.devices.permissions.provisional > 0 && (
+                    <div
+                      className="h-full bg-[#7C83F7] transition-all duration-500"
+                      style={{
+                        width: `${(pub.devices.permissions.provisional / pub.devices.totalRegistered) * 100}%`,
+                      }}
+                    />
+                  )}
+                  {pub.devices.permissions.denied > 0 && (
+                    <div
+                      className="h-full bg-[#F08080] transition-all duration-500"
+                      style={{
+                        width: `${(pub.devices.permissions.denied / pub.devices.totalRegistered) * 100}%`,
+                      }}
+                    />
+                  )}
+                  {pub.devices.permissions.notDetermined + pub.devices.permissions.unknown > 0 && (
+                    <div
+                      className="h-full bg-[#CBD1E6] transition-all duration-500"
+                      style={{
+                        width: `${((pub.devices.permissions.notDetermined + pub.devices.permissions.unknown) / pub.devices.totalRegistered) * 100}%`,
+                      }}
+                    />
+                  )}
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* ================================================================ */}
+          {/* SECTION C: NOTIFICATION PERFORMANCE                              */}
+          {/* ================================================================ */}
+          <section aria-label="Notification Performance">
+            <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
+              <div>
+                <h2 className="font-display text-sm font-bold tracking-wide text-[#0E1117] uppercase">
+                  Notification Performance
+                </h2>
+                <p className="mt-0.5 text-xs text-[#8E95A9]">
+                  Actual campaign send records and confirmed app events in {activePresetLabel}
+                  {(pub.notifications.totalCampaigns ?? 0) > 0 &&
+                    ` · ${formatNumber(pub.notifications.totalCampaigns ?? 0)} campaigns · ${formatNumber(pub.notifications.targetedRecipients ?? 0)} targeted`}
+                </p>
               </div>
               <Link
-                href={`/devices?tokenStatus=UNREGISTERED${gameId ? `&gameId=${gameId}` : ''}${platform ? `&platform=${platform}` : ''}`}
-                className="flex items-center justify-between rounded-[18px] border border-[#ECEEF5] bg-white px-4 py-3 transition-colors hover:border-[#FECACA] hover:bg-[#FFF9F9]"
+                href={`/history${gameId ? `?gameId=${gameId}` : ''}`}
+                className="inline-flex items-center gap-1 rounded-full border border-[#ECEEF5] bg-white px-3 py-1.5 text-xs font-semibold text-[#0E1117] transition-colors hover:border-[#111318] hover:bg-[#111318] hover:text-white"
               >
-                <span className="flex items-center gap-2 text-xs font-medium text-[#5D657A]">
-                  <UserMinus className="h-3.5 w-3.5 text-[#DC2626]" /> Uninstalls
-                </span>
-                <span className="font-mono text-sm font-bold text-[#DC2626] tabular-nums">
-                  {formatNumber(pub.devices.uninstalledDevices ?? pub.devices.tokenHealth.unregistered)}
-                </span>
+                Campaign History <ArrowUpRight className="h-3.5 w-3.5" />
               </Link>
-              <div className="flex items-center justify-between rounded-[18px] border border-[#ECEEF5] bg-white px-4 py-3">
-                <span className="flex items-center gap-2 text-xs font-medium text-[#5D657A]">
-                  <BellOff className="h-3.5 w-3.5 text-[#DC2626]" /> Notifications Denied
-                </span>
-                <span className="font-mono text-sm font-bold text-[#DC2626] tabular-nums">
-                  {formatNumber(pub.devices.permissions.denied)}
-                </span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+              {/* 1. Total Sent */}
+              <div className="flex flex-col justify-between rounded-[22px] border border-[#ECEEF5] bg-white p-4.5 shadow-[0_2px_12px_rgba(15,23,42,0.03)]">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="flex items-center gap-1.5 text-xs font-medium text-[#5D657A]">
+                    <Send className="h-3.5 w-3.5 text-[#4F46E5]" /> Total Sent
+                  </span>
+                  <span className="rounded-full bg-[#EEF0FF] px-2 py-0.5 font-mono text-[10px] font-semibold text-[#4F46E5] tabular-nums">
+                    {formatPercent(pub.notifications.rates.fcmAcceptanceRatePct)}
+                  </span>
+                </div>
+                <div className="mt-3">
+                  <p className="font-display text-[28px] leading-none font-semibold text-[#0E1117] tabular-nums">
+                    {formatNumber(pub.notifications.fcmAccepted)}
+                  </p>
+                  <p className="mt-1.5 text-[11px] text-[#8E95A9]">
+                    Accepted of {formatNumber(pub.notifications.submitted)} attempts
+                  </p>
+                </div>
               </div>
-              <div className="flex items-center justify-between rounded-[18px] border border-[#ECEEF5] bg-white px-4 py-3">
-                <span className="flex items-center gap-2 text-xs font-medium text-[#5D657A]">
-                  <CheckCircle2 className="h-3.5 w-3.5 text-[#15803D]" /> Active Installs
-                </span>
-                <span className="font-mono text-sm font-bold text-[#15803D] tabular-nums">
-                  {formatNumber(pub.devices.tokenHealth.valid)}
-                </span>
+
+              {/* 2. Delivered (App-Confirmed) */}
+              <div className="flex flex-col justify-between rounded-[22px] border border-[#ECEEF5] bg-white p-4.5 shadow-[0_2px_12px_rgba(15,23,42,0.03)]">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="flex items-center gap-1.5 text-xs font-medium text-[#5D657A]">
+                    <CheckCircle2 className="h-3.5 w-3.5 text-[#0284C7]" /> Delivered
+                  </span>
+                  {pub.notifications.rates.deliveryRatePct !== null &&
+                    pub.notifications.rates.deliveryRatePct !== undefined && (
+                      <span className="rounded-full bg-[#E0F2FE] px-2 py-0.5 font-mono text-[10px] font-semibold text-[#0369A1] tabular-nums">
+                        {formatPercent(pub.notifications.rates.deliveryRatePct)}
+                      </span>
+                    )}
+                </div>
+                <div className="mt-3">
+                  {pub.notifications.confirmedDelivered !== null &&
+                  pub.notifications.confirmedDelivered !== undefined ? (
+                    <p className="font-display text-[28px] leading-none font-semibold text-[#0E1117] tabular-nums">
+                      {formatNumber(pub.notifications.confirmedDelivered)}
+                    </p>
+                  ) : (
+                    <p className="font-display text-[22px] leading-none font-semibold text-[#8E95A9]">
+                      Unavailable
+                    </p>
+                  )}
+                  <p className="mt-1.5 text-[11px] text-[#8E95A9]">
+                    Confirmed on device
+                    {(pub.notifications.pending ?? 0) > 0
+                      ? ` · ${formatNumber(pub.notifications.pending ?? 0)} pending`
+                      : ''}
+                  </p>
+                </div>
               </div>
-              <div className="flex items-center justify-between rounded-[18px] border border-[#ECEEF5] bg-white px-4 py-3">
-                <span className="flex items-center gap-2 text-xs font-medium text-[#5D657A]">
-                  <AlertTriangle className="h-3.5 w-3.5 text-[#B45309]" /> Failed Sends
-                </span>
-                <span className="font-mono text-sm font-bold text-[#B91C1C] tabular-nums">
-                  {formatNumber(pub.notifications.failed)}
-                </span>
+
+              {/* 3. Unique Clicks */}
+              <div className="flex flex-col justify-between rounded-[22px] border border-[#ECEEF5] bg-white p-4.5 shadow-[0_2px_12px_rgba(15,23,42,0.03)]">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="flex items-center gap-1.5 text-xs font-medium text-[#5D657A]">
+                    <MousePointerClick className="h-3.5 w-3.5 text-[#16A34A]" /> Unique Clicks
+                  </span>
+                  <span className="rounded-full bg-[#EDFBF3] px-2 py-0.5 font-mono text-[10px] font-semibold text-[#15803D] tabular-nums">
+                    {formatNumber(pub.notifications.totalClicks ?? pub.notifications.clicked)} total
+                  </span>
+                </div>
+                <div className="mt-3">
+                  <p className="font-display text-[28px] leading-none font-semibold text-[#15803D] tabular-nums">
+                    {formatNumber(pub.notifications.uniqueClicks ?? pub.notifications.clicked)}
+                  </p>
+                  <p className="mt-1.5 text-[11px] text-[#8E95A9]">
+                    Distinct recipients who tapped
+                  </p>
+                </div>
+              </div>
+
+              {/* 4. Not Clicked (Delivered − Unique Clicks) */}
+              <div className="flex flex-col justify-between rounded-[22px] border border-[#ECEEF5] bg-white p-4.5 shadow-[0_2px_12px_rgba(15,23,42,0.03)]">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="flex items-center gap-1.5 text-xs font-medium text-[#5D657A]">
+                    <Clock className="h-3.5 w-3.5 text-[#5D657A]" /> Not Clicked
+                  </span>
+                </div>
+                <div className="mt-3">
+                  {pub.notifications.deliveredButNotClicked !== null &&
+                  pub.notifications.deliveredButNotClicked !== undefined ? (
+                    <p className="font-display text-[28px] leading-none font-semibold text-[#0E1117] tabular-nums">
+                      {formatNumber(pub.notifications.deliveredButNotClicked)}
+                    </p>
+                  ) : (
+                    <p className="font-display text-[22px] leading-none font-semibold text-[#8E95A9]">
+                      Unavailable
+                    </p>
+                  )}
+                  <p className="mt-1.5 text-[11px] text-[#8E95A9]">
+                    Delivered without a tap yet
+                  </p>
+                </div>
+              </div>
+
+              {/* 5. Failed Sends */}
+              <div className="flex flex-col justify-between rounded-[22px] border border-[#ECEEF5] bg-white p-4.5 shadow-[0_2px_12px_rgba(15,23,42,0.03)]">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="flex items-center gap-1.5 text-xs font-medium text-[#5D657A]">
+                    <AlertTriangle className="h-3.5 w-3.5 text-[#DC2626]" /> Failed Sends
+                  </span>
+                  {pub.notifications.failedTransient > 0 && (
+                    <span className="rounded-full bg-[#FFF8EB] px-2 py-0.5 font-mono text-[10px] font-semibold text-[#B45309] tabular-nums">
+                      {formatNumber(pub.notifications.failedTransient)} retryable
+                    </span>
+                  )}
+                </div>
+                <div className="mt-3">
+                  <p className="font-display text-[28px] leading-none font-semibold text-[#DC2626] tabular-nums">
+                    {formatNumber(pub.notifications.failed)}
+                  </p>
+                  <p className="mt-1.5 text-[11px] text-[#8E95A9]">
+                    {formatNumber(pub.notifications.failedPermanent)} permanent rejections
+                  </p>
+                </div>
+              </div>
+
+              {/* 6. Click-Through Rate */}
+              <div className="flex flex-col justify-between rounded-[22px] border border-[#ECEEF5] bg-white p-4.5 shadow-[0_2px_12px_rgba(15,23,42,0.03)]">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="flex items-center gap-1.5 text-xs font-medium text-[#5D657A]">
+                    <TrendingUp className="h-3.5 w-3.5 text-[#15803D]" /> Click-Through Rate
+                  </span>
+                  <span className="rounded-full bg-[#F4F5FA] px-2 py-0.5 text-[10px] font-semibold text-[#5D657A]">
+                    {pub.notifications.rates.clickRateVsConfirmedDeliveredPct !== null &&
+                    pub.notifications.rates.clickRateVsConfirmedDeliveredPct !== undefined
+                      ? 'vs Delivered'
+                      : 'vs Sent'}
+                  </span>
+                </div>
+                <div className="mt-3">
+                  <p className="font-display text-[28px] leading-none font-semibold text-[#0E1117] tabular-nums">
+                    {pub.notifications.rates.clickRateVsConfirmedDeliveredPct !== null &&
+                    pub.notifications.rates.clickRateVsConfirmedDeliveredPct !== undefined
+                      ? formatPercent(pub.notifications.rates.clickRateVsConfirmedDeliveredPct)
+                      : pub.notifications.rates.clickRateVsAcceptedPct !== null
+                        ? formatPercent(pub.notifications.rates.clickRateVsAcceptedPct)
+                        : 'Unavailable'}
+                  </p>
+                  <p className="mt-1.5 text-[11px] text-[#8E95A9]">
+                    {pub.notifications.rates.clickRateVsConfirmedDeliveredPct !== null &&
+                    pub.notifications.rates.clickRateVsConfirmedDeliveredPct !== undefined
+                      ? `${formatPercent(pub.notifications.rates.clickRateVsAcceptedPct)} of sent`
+                      : 'Unique clicks ÷ sent'}
+                  </p>
+                </div>
               </div>
             </div>
           </section>
 
-          {/* ================================================================ */}
-          {/* SECTION 2: DEVICE PERMISSION ANALYTICS & DELIVERY FUNNEL         */}
-          {/* ================================================================ */}
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-            {/* Left: Device Permission Analytics */}
-            <Card className="lg:col-span-5">
-              <div className="mb-4 flex items-center justify-between gap-2">
-                <div>
-                  <h2 className="font-display text-base font-bold text-[#0E1117]">
-                    Device Permission Analytics
-                  </h2>
-                  <p className="mt-0.5 text-xs text-[#8E95A9]">
-                    Breakdown of OS notification permissions across registered installations.
-                  </p>
-                </div>
-                <Link
-                  href="/devices"
-                  className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#ECEEF5] bg-[#FAFBFD] px-3 py-1 text-xs font-medium text-[#0E1117] transition-colors hover:border-[#111318] hover:bg-[#111318] hover:text-white"
-                >
-                  Devices <ArrowUpRight className="h-3 w-3" />
-                </Link>
-              </div>
-
-              <div className="space-y-3.5">
-                {[
-                  {
-                    key: 'GRANTED',
-                    label: 'Allowed (Granted)',
-                    count: pub.devices.permissions.granted,
-                    barColor: 'bg-[#22C55E]',
-                    badgeCls: 'bg-[#EDFBF3] text-[#15803D]',
-                  },
-                  {
-                    key: 'PROVISIONAL',
-                    label: 'Provisional (iOS Quiet)',
-                    count: pub.devices.permissions.provisional,
-                    barColor: 'bg-[#7C83F7]',
-                    badgeCls: 'bg-[#EEF0FF] text-[#4F46E5]',
-                  },
-                  {
-                    key: 'DENIED',
-                    label: 'Denied',
-                    count: pub.devices.permissions.denied,
-                    barColor: 'bg-[#F08080]',
-                    badgeCls: 'bg-[#FEF2F2] text-[#B91C1C]',
-                  },
-                  {
-                    key: 'NOT_DETERMINED',
-                    label: 'Not Asked Yet',
-                    count: pub.devices.permissions.notDetermined,
-                    barColor: 'bg-[#F5B971]',
-                    badgeCls: 'bg-[#FFF8EB] text-[#B45309]',
-                  },
-                  {
-                    key: 'UNKNOWN',
-                    label: 'Unknown',
-                    count: pub.devices.permissions.unknown,
-                    barColor: 'bg-[#CBD1E6]',
-                    badgeCls: 'bg-[#F4F5FA] text-[#5D657A]',
-                  },
-                ].map((row) => {
-                  const share =
-                    pub.devices.totalRegistered > 0
-                      ? (row.count / pub.devices.totalRegistered) * 100
-                      : null;
-                  return (
-                    <Link
-                      key={row.key}
-                      href={`/devices?permissionStatus=${row.key}${gameId ? `&gameId=${gameId}` : ''}${platform ? `&platform=${platform}` : ''}`}
-                      className="group block rounded-[16px] border border-transparent p-2 transition-colors hover:border-[#ECEEF5] hover:bg-[#FAFBFD]"
-                    >
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-semibold text-[#0E1117] group-hover:text-[#4F46E5]">
-                          {row.label}
-                        </span>
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono font-semibold text-[#0E1117] tabular-nums">
-                            {formatNumber(row.count)}
-                          </span>
-                          <span
-                            className={`rounded-full px-2 py-0.5 font-mono text-[10.5px] font-semibold tabular-nums ${row.badgeCls}`}
-                          >
-                            {formatPercent(share)}
-                          </span>
-                        </div>
-                      </div>
-                      <div className="ess-hatched-track mt-2 h-2 w-full overflow-hidden rounded-full">
-                        <div
-                          className={`h-full rounded-full transition-all duration-500 ${row.barColor}`}
-                          style={{
-                            width: `${pctBarWidth(row.count, pub.devices.totalRegistered)}%`,
-                          }}
-                        />
-                      </div>
-                    </Link>
-                  );
-                })}
-              </div>
-
-              {/* Token Health Footer */}
-              <div className="mt-5 grid grid-cols-4 gap-2 border-t border-[#F1F3F9] pt-4 text-center">
-                <div className="rounded-2xl bg-[#FAFBFD] p-2.5">
-                  <p className="font-mono text-sm font-bold text-[#15803D] tabular-nums">
-                    {formatNumber(pub.devices.tokenHealth.valid)}
-                  </p>
-                  <p className="mt-0.5 text-[10.5px] text-[#8E95A9]">Valid</p>
-                </div>
-                <div className="rounded-2xl bg-[#FAFBFD] p-2.5">
-                  <p className="font-mono text-sm font-bold text-[#B45309] tabular-nums">
-                    {formatNumber(pub.devices.tokenHealth.stale)}
-                  </p>
-                  <p className="mt-0.5 text-[10.5px] text-[#8E95A9]">Stale</p>
-                </div>
-                <div className="rounded-2xl bg-[#FAFBFD] p-2.5">
-                  <p className="font-mono text-sm font-bold text-[#DC2626] tabular-nums">
-                    {formatNumber(pub.devices.tokenHealth.invalid)}
-                  </p>
-                  <p className="mt-0.5 text-[10.5px] text-[#8E95A9]">Invalid</p>
-                </div>
-                <div className="rounded-2xl bg-[#FAFBFD] p-2.5">
-                  <p className="font-mono text-sm font-bold text-[#5D657A] tabular-nums">
-                    {formatNumber(pub.devices.tokenHealth.unregistered)}
-                  </p>
-                  <p className="mt-0.5 text-[10.5px] text-[#8E95A9]">Unreg.</p>
-                </div>
-              </div>
-            </Card>
-
-            {/* Right: Notification Delivery Funnel */}
-            <Card className="lg:col-span-7">
-              <div className="mb-4 flex items-center justify-between gap-2">
-                <div>
-                  <h2 className="font-display text-base font-bold text-[#0E1117]">
-                    Notification Delivery Funnel
-                  </h2>
-                  <p className="mt-0.5 text-xs text-[#8E95A9]">
-                    End-to-end messaging performance in selected date range, platform, and game scope.
-                  </p>
-                </div>
-                <span className="shrink-0 whitespace-nowrap rounded-full bg-[#F4F5FA] px-3 py-1 text-[11px] font-medium text-[#5D657A]">
-                  {activePresetLabel}
-                </span>
-              </div>
-
-              <div className="space-y-3.5">
-                {[
-                  {
-                    label: 'Notifications Sent',
-                    hint: 'Total push messages sent to Firebase',
-                    value: pub.notifications.submitted,
-                    denominator: Math.max(pub.notifications.submitted, 1),
-                    rateLabel: pub.notifications.submitted > 0 ? '100%' : '—',
-                    barColor: 'bg-[#111318]',
-                  },
-                  {
-                    label: 'Accepted by Firebase',
-                    hint: 'Accepted for delivery (not handset confirmed)',
-                    value: pub.notifications.fcmAccepted,
-                    denominator: Math.max(pub.notifications.submitted, 1),
-                    rateLabel: `${formatPercent(pub.notifications.rates.fcmAcceptanceRatePct)} of sent`,
-                    barColor: 'bg-[#7C83F7]',
-                  },
-                  {
-                    label: 'Received on Phones',
-                    hint: 'Confirmed delivered to player phone',
-                    value: pub.notifications.received,
-                    denominator: Math.max(pub.notifications.submitted, 1),
-                    rateLabel: `${formatPercent(pub.notifications.rates.receivedVsAcceptedPct)} of accepted`,
-                    barColor: 'bg-[#60A5FA]',
-                  },
-                  {
-                    label: 'Shown on Phones',
-                    hint: 'Confirmed shown in notification tray',
-                    value: pub.notifications.displayed,
-                    denominator: Math.max(pub.notifications.submitted, 1),
-                    rateLabel: `${formatPercent(pub.notifications.rates.displayedVsAcceptedPct)} of accepted`,
-                    barColor: 'bg-[#38BDF8]',
-                  },
-                  {
-                    label: 'Notifications Clicked',
-                    hint: `${formatNumber(pub.notifications.opened)} opened · ${formatNumber(pub.notifications.actionClicked)} button clicks`,
-                    value: pub.notifications.clicked,
-                    denominator: Math.max(pub.notifications.submitted, 1),
-                    rateLabel: `${formatPercent(pub.notifications.rates.clickRateVsAcceptedPct)} of accepted`,
-                    barColor: 'bg-[#16A34A]',
-                  },
-                  {
-                    label: 'Failed Attempts',
-                    hint: `${formatNumber(pub.notifications.failedTransient)} retryable · ${formatNumber(pub.notifications.failedPermanent)} permanent`,
-                    value: pub.notifications.failed,
-                    denominator: Math.max(pub.notifications.submitted, 1),
-                    rateLabel:
-                      pub.notifications.submitted > 0
-                        ? formatPercent((pub.notifications.failed / pub.notifications.submitted) * 100)
-                        : '—',
-                    barColor: 'bg-[#F08080]',
-                  },
-                ].map((stage) => (
-                  <div
-                    key={stage.label}
-                    className="rounded-[18px] border border-[#ECEEF5] bg-[#FAFBFD] px-4 py-3"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <span className="text-xs font-semibold text-[#0E1117]">{stage.label}</span>
-                        <span className="ml-2 text-[11px] text-[#8E95A9]">{stage.hint}</span>
-                      </div>
-                      <div className="flex items-center gap-2.5">
-                        <span className="font-mono text-sm font-bold text-[#0E1117] tabular-nums">
-                          {formatNumber(stage.value)}
-                        </span>
-                        <span className="rounded-full bg-white px-2.5 py-0.5 font-mono text-[10.5px] font-medium text-[#5D657A] ring-1 ring-[#ECEEF5] tabular-nums">
-                          {stage.rateLabel}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="ess-hatched-track mt-2.5 h-2 w-full overflow-hidden rounded-full">
-                      <div
-                        className={`h-full rounded-full transition-all duration-500 ${stage.barColor}`}
-                        style={{ width: `${pctBarWidth(stage.value, stage.denominator)}%` }}
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </Card>
-          </div>
-
-          {/* ================================================================ */}
-          {/* SECTION 3: DATE-WISE TREND & FAILURE DIAGNOSTICS                 */}
-          {/* ================================================================ */}
+          {/* Daily Delivery Trend & Failure Diagnostics */}
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
             <Card className="lg:col-span-8">
               <h2 className="font-display text-base font-bold text-[#0E1117]">
-                Date-Wise Delivery &amp; Clicks (IST)
+                Daily Delivery &amp; Clicks (IST)
               </h2>
               <p className="mt-0.5 mb-5 text-xs text-[#8E95A9]">
-                Daily counts across Firebase accepted, failed, displayed, and clicked events.
+                Daily sent, failed, displayed, and clicked counts in {activePresetLabel}.
               </p>
               {pub.dailySeries.length === 0 ? (
                 <EmptyState
                   icon={<BarChart3 className="h-5 w-5" />}
-                  title="No date-wise events yet"
-                  description="Send a campaign to populate real daily delivery and engagement charts."
+                  title="No daily events in this range"
+                  description="Send a campaign or expand the date range to inspect daily notification performance."
                 />
               ) : (
                 <div className="h-72 w-full">
@@ -1057,13 +1148,13 @@ export default function AnalyticsPage() {
                       <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '8px' }} />
                       <Bar
                         dataKey="fcmAccepted"
-                        name="Accepted by Firebase"
+                        name="Sent (Accepted)"
                         fill="#7C83F7"
                         radius={[6, 6, 0, 0]}
                       />
                       <Bar dataKey="failed" name="Failed" fill="#F08080" radius={[6, 6, 0, 0]} />
                       <Bar dataKey="displayed" name="Displayed" fill="#38BDF8" radius={[6, 6, 0, 0]} />
-                      <Bar dataKey="clicked" name="Clicked / Opened" fill="#16A34A" radius={[6, 6, 0, 0]} />
+                      <Bar dataKey="clicked" name="Clicked" fill="#16A34A" radius={[6, 6, 0, 0]} />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
@@ -1073,7 +1164,7 @@ export default function AnalyticsPage() {
             <Card className="lg:col-span-4">
               <h2 className="font-display text-base font-bold text-[#0E1117]">Failure Diagnostics</h2>
               <p className="mt-0.5 mb-4 text-xs text-[#8E95A9]">
-                Grouped Firebase send failure reasons in selected date range.
+                Actual send failure codes recorded in {activePresetLabel}.
               </p>
               {pub.errorBreakdown.length === 0 ? (
                 <div className="rounded-[18px] border border-dashed border-[#DDE1EE] bg-[#FAFBFD] p-8 text-center text-xs text-[#8E95A9]">
@@ -1104,35 +1195,162 @@ export default function AnalyticsPage() {
             </Card>
           </div>
 
-          {/* ================================================================ */}
-          {/* SECTION 4: CLICK & OPEN ANALYTICS                                */}
-          {/* ================================================================ */}
+          {/* Application-Wise Performance Table */}
           <Card padding="p-0" className="overflow-hidden">
-            <div className="flex flex-col justify-between gap-3 border-b border-[#F1F3F9] px-6 py-5 lg:flex-row lg:items-center">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F1F3F9] px-6 py-5">
+              <div>
+                <h2 className="font-display text-base font-bold text-[#0E1117]">
+                  Application-Wise Performance
+                </h2>
+                <p className="mt-0.5 text-xs text-[#8E95A9]">
+                  Reconciled downloads, registered devices, verified active players, audience eligibility, and campaign performance per application.
+                </p>
+              </div>
+              {canRecordDownloads && (
+                <Button variant="secondary" size="sm" onClick={() => setDownloadsModalOpen(true)}>
+                  <Upload className="h-3.5 w-3.5" /> Import Store Downloads
+                </Button>
+              )}
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-[#F1F3F9] bg-[#FAFBFD] text-[11.5px] font-medium text-[#8E95A9]">
+                  <tr>
+                    <th className="px-6 py-3.5">Application</th>
+                    <th className="px-3 py-3.5 text-right whitespace-nowrap">Downloads</th>
+                    <th className="px-3 py-3.5 text-right whitespace-nowrap">Registered</th>
+                    <th className="px-3 py-3.5 text-right whitespace-nowrap">Active (30d)</th>
+                    <th className="px-3 py-3.5 text-right whitespace-nowrap">Allowed / Denied</th>
+                    <th className="px-3 py-3.5 text-right whitespace-nowrap">Ready to Notify</th>
+                    <th className="px-3 py-3.5 text-right whitespace-nowrap">Sent</th>
+                    <th className="px-3 py-3.5 text-right whitespace-nowrap">Delivered</th>
+                    <th className="px-3 py-3.5 text-right whitespace-nowrap">Unique Clicks</th>
+                    <th className="px-3 py-3.5 text-right whitespace-nowrap">CTR</th>
+                    <th className="px-6 py-3.5 text-right" aria-label="Open" />
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#F1F3F9]">
+                  {pub.perGame.map((row) => {
+                    const rowCtr =
+                      row.rates.clickRateVsConfirmedDeliveredPct !== null &&
+                      row.rates.clickRateVsConfirmedDeliveredPct !== undefined
+                        ? row.rates.clickRateVsConfirmedDeliveredPct
+                        : row.rates.clickRateVsAcceptedPct;
+                    return (
+                      <tr key={row.id} className="group transition-colors hover:bg-[#F8F9FC]">
+                        <td className="px-6 py-3.5">
+                          <Link
+                            href={`/games/${row.id}`}
+                            className="font-semibold text-[#0E1117] transition-colors hover:text-[#4F46E5]"
+                          >
+                            {row.name}
+                          </Link>
+                          <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[#8E95A9]">
+                            <span className="font-mono">{row.packageId}</span>
+                            {row.iosRegistered > 0 && (
+                              <span className="rounded-full bg-[#111318] px-1.5 py-0.5 text-[9.5px] font-semibold text-white">
+                                iOS {formatNumber(row.iosRegistered)}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-3 py-3.5 text-right font-mono text-xs font-semibold text-[#4F46E5] tabular-nums">
+                          {row.storeDownloads !== null ? (
+                            formatNumber(row.storeDownloads)
+                          ) : pub.storeDownloads.rangeStatus === 'PENDING_STORE_REPORT' ? (
+                            <span
+                              title="Play & App Store publish daily download reports 24–48 hours later"
+                              className="rounded-full bg-[#FFF8EB] px-2 py-0.5 font-sans text-[10.5px] font-medium text-[#B45309]"
+                            >
+                              Pending
+                            </span>
+                          ) : pub.storeDownloads.rangeStatus === 'NO_DATA_IN_RANGE' ? (
+                            <span className="text-[#8E95A9]">0</span>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                        <td className="px-3 py-3.5 text-right font-mono text-xs font-semibold text-[#0E1117] whitespace-nowrap tabular-nums">
+                          <span>{formatNumber(row.totalRegistered)}</span>
+                          {row.registeredInRange > 0 && (
+                            <span className="ml-1 text-[10.5px] font-medium text-[#4F46E5]">
+                              (+{formatNumber(row.registeredInRange)})
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-3 py-3.5 text-right font-mono text-xs text-[#5D657A] tabular-nums">
+                          {formatNumber(row.activeDevices)}
+                        </td>
+                        <td className="px-3 py-3.5 text-right font-mono text-xs whitespace-nowrap tabular-nums">
+                          <span className="font-semibold text-[#15803D]">
+                            {formatNumber(row.permissions.granted)}
+                          </span>
+                          <span className="mx-1 text-[#CBD1E0]">/</span>
+                          <span
+                            className={
+                              row.permissions.denied > 0
+                                ? 'font-semibold text-[#DC2626]'
+                                : 'text-[#8E95A9]'
+                            }
+                          >
+                            {formatNumber(row.permissions.denied)}
+                          </span>
+                        </td>
+                        <td className="px-3 py-3.5 text-right font-mono text-xs font-semibold text-[#0E1117] tabular-nums">
+                          {formatNumber(row.eligibleDevices)}
+                        </td>
+                        <td
+                          className="px-3 py-3.5 text-right font-mono text-xs font-semibold text-[#0E1117] whitespace-nowrap tabular-nums"
+                          title={`${formatNumber(row.fcmAccepted)} accepted of ${formatNumber(row.messagesSubmitted)} attempts (${formatNumber(row.failedSends)} failed)`}
+                        >
+                          {formatNumber(row.fcmAccepted)}
+                        </td>
+                        <td className="px-3 py-3.5 text-right font-mono text-xs text-[#5D657A] tabular-nums">
+                          {row.confirmedDelivered !== null && row.confirmedDelivered !== undefined
+                            ? formatNumber(row.confirmedDelivered)
+                            : '—'}
+                        </td>
+                        <td className="px-3 py-3.5 text-right font-mono text-xs font-semibold text-[#15803D] tabular-nums">
+                          {formatNumber(row.clicked)}
+                        </td>
+                        <td className="px-3 py-3.5 text-right font-mono text-xs font-semibold text-[#0E1117] tabular-nums">
+                          {formatPercent(rowCtr)}
+                        </td>
+                        <td className="px-6 py-3.5 text-right">
+                          <Link href={`/games/${row.id}`} className="inline-flex">
+                            <CircleActionIcon className="h-7 w-7" />
+                          </Link>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+
+          {/* Recent Confirmed Clicks */}
+          <Card padding="p-0" className="overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F1F3F9] px-6 py-5">
               <div className="flex items-start gap-3">
                 <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#EDFBF3] text-[#15803D]">
                   <MousePointerClick className="h-4 w-4" />
                 </span>
                 <div>
                   <h2 className="font-display text-base font-bold text-[#0E1117]">
-                    Click &amp; Open Analytics
+                    Recent Confirmed Clicks
                   </h2>
                   <p className="mt-0.5 text-xs text-[#8E95A9]">
-                    Confirmed player taps recording campaign, game, device installation, notification ID, and timestamp.
+                    Individual notification open and action tap events reported by player devices.
                   </p>
                 </div>
               </div>
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="rounded-full bg-[#EDFBF3] px-3 py-1 font-mono font-semibold text-[#15803D]">
-                  Clicked: {formatNumber(pub.notifications.clicked)}
-                </span>
-                <span className="rounded-full bg-[#F4F5FA] px-3 py-1 font-mono font-medium text-[#5D657A]">
-                  CTR vs Accepted: {formatPercent(pub.notifications.rates.clickRateVsAcceptedPct)}
-                </span>
-                <span className="rounded-full bg-[#F4F5FA] px-3 py-1 font-mono font-medium text-[#5D657A]">
-                  CTR vs Displayed: {formatPercent(pub.notifications.rates.clickRateVsDisplayedPct)}
-                </span>
-              </div>
+              <Link
+                href={`/history${gameId ? `?gameId=${gameId}` : ''}`}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#4F46E5] hover:underline"
+              >
+                All Campaigns <ArrowUpRight className="h-3.5 w-3.5" />
+              </Link>
             </div>
 
             {pub.recentClicks.length === 0 ? (
@@ -1145,7 +1363,7 @@ export default function AnalyticsPage() {
                   <thead className="border-b border-[#F1F3F9] bg-[#FAFBFD] text-[11.5px] font-medium text-[#8E95A9]">
                     <tr>
                       <th className="px-6 py-3.5">Campaign</th>
-                      <th className="px-4 py-3.5">Game</th>
+                      <th className="px-4 py-3.5">Application</th>
                       <th className="px-4 py-3.5">Device &amp; Platform</th>
                       <th className="px-4 py-3.5">Event</th>
                       <th className="px-4 py-3.5">Notification ID</th>
@@ -1157,7 +1375,7 @@ export default function AnalyticsPage() {
                       <tr key={clk.id} className="transition-colors hover:bg-[#F8F9FC]">
                         <td className="px-6 py-3.5">
                           <Link
-                            href={`/campaigns/${clk.campaignId}`}
+                            href={`/history/${clk.campaignId}`}
                             className="font-semibold text-[#0E1117] hover:text-[#4F46E5]"
                           >
                             {clk.campaignName}
@@ -1199,216 +1417,6 @@ export default function AnalyticsPage() {
                         </td>
                       </tr>
                     ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </Card>
-
-          {/* ================================================================ */}
-          {/* SECTION 5: GAME-WISE PERFORMANCE TABLE                           */}
-          {/* ================================================================ */}
-          <Card padding="p-0" className="overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F1F3F9] px-6 py-5">
-              <div>
-                <h2 className="font-display text-base font-bold text-[#0E1117]">
-                  Game-Wise Performance
-                </h2>
-                <p className="mt-0.5 text-xs text-[#8E95A9]">
-                  Store downloads, installations, active players, and notification clicks for each game.
-                </p>
-              </div>
-              {canRecordDownloads && (
-                <Button variant="secondary" size="sm" onClick={() => setDownloadsModalOpen(true)}>
-                  <Upload className="h-3.5 w-3.5" /> Import Store Downloads
-                </Button>
-              )}
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-[#F1F3F9] bg-[#FAFBFD] text-[11.5px] font-medium text-[#8E95A9]">
-                  <tr>
-                    <th className="px-6 py-3.5">Game</th>
-                    <th className="px-3 py-3.5 text-right whitespace-nowrap">Downloads</th>
-                    <th className="px-3 py-3.5 text-right whitespace-nowrap">Installations</th>
-                    <th className="px-3 py-3.5 text-right whitespace-nowrap">Active Players</th>
-                    <th className="px-3 py-3.5 text-right whitespace-nowrap">Allowed / Denied</th>
-                    <th className="px-3 py-3.5 text-right whitespace-nowrap">Ready to Notify</th>
-                    <th className="px-3 py-3.5 text-right whitespace-nowrap">Notifications Sent</th>
-                    <th className="px-3 py-3.5 text-right whitespace-nowrap">Shown</th>
-                    <th className="px-3 py-3.5 text-right whitespace-nowrap">Notification Clicked</th>
-                    <th className="px-3 py-3.5 text-right whitespace-nowrap">Click Rate</th>
-                    <th className="px-6 py-3.5 text-right" aria-label="Open" />
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#F1F3F9]">
-                  {pub.perGame.map((row) => (
-                    <tr key={row.id} className="group transition-colors hover:bg-[#F8F9FC]">
-                      <td className="px-6 py-3.5">
-                        <Link
-                          href={`/games/${row.id}`}
-                          className="font-semibold text-[#0E1117] transition-colors hover:text-[#4F46E5]"
-                        >
-                          {row.name}
-                        </Link>
-                        <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[#8E95A9]">
-                          <span className="font-mono">{row.packageId}</span>
-                          {row.iosRegistered > 0 && (
-                            <span className="rounded-full bg-[#111318] px-1.5 py-0.5 text-[9.5px] font-semibold text-white">
-                              iOS {formatNumber(row.iosRegistered)}
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-3 py-3.5 text-right font-mono text-xs font-semibold text-[#4F46E5] tabular-nums">
-                        {row.storeDownloads !== null ? (
-                          formatNumber(row.storeDownloads)
-                        ) : pub.storeDownloads.rangeStatus === 'PENDING_STORE_REPORT' ? (
-                          <span
-                            title="Play & App Store publish daily download reports 24–48 hours later"
-                            className="rounded-full bg-[#FFF8EB] px-2 py-0.5 font-sans text-[10.5px] font-medium text-[#B45309]"
-                          >
-                            Pending
-                          </span>
-                        ) : pub.storeDownloads.rangeStatus === 'NO_DATA_IN_RANGE' ? (
-                          <span className="text-[#8E95A9]">0</span>
-                        ) : (
-                          '—'
-                        )}
-                      </td>
-                      <td className="px-3 py-3.5 text-right font-mono text-xs font-semibold text-[#0E1117] whitespace-nowrap tabular-nums">
-                        <span>{formatNumber(row.totalRegistered)}</span>
-                        {row.registeredInRange > 0 && (
-                          <span className="ml-1 text-[10.5px] font-medium text-[#4F46E5]">
-                            (+{formatNumber(row.registeredInRange)})
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-3 py-3.5 text-right font-mono text-xs text-[#5D657A] tabular-nums">
-                        {formatNumber(row.activeDevices)}
-                      </td>
-                      <td className="px-3 py-3.5 text-right font-mono text-xs whitespace-nowrap tabular-nums">
-                        <span className="font-semibold text-[#15803D]">
-                          {formatNumber(row.permissions.granted)}
-                        </span>
-                        <span className="mx-1 text-[#CBD1E0]">/</span>
-                        <span
-                          className={
-                            row.permissions.denied > 0 ? 'font-semibold text-[#DC2626]' : 'text-[#8E95A9]'
-                          }
-                        >
-                          {formatNumber(row.permissions.denied)}
-                        </span>
-                      </td>
-                      <td className="px-3 py-3.5 text-right font-mono text-xs font-semibold text-[#0E1117] tabular-nums">
-                        {formatNumber(row.eligibleDevices)}
-                      </td>
-                      <td
-                        className="px-3 py-3.5 text-right font-mono text-xs whitespace-nowrap tabular-nums"
-                        title={`${formatNumber(row.messagesSubmitted)} sent · ${formatNumber(row.fcmAccepted)} accepted by Firebase`}
-                      >
-                        <span className="font-semibold text-[#0E1117]">
-                          {formatNumber(row.messagesSubmitted)}
-                        </span>
-                        <span className="mx-1 text-[#CBD1E0]">/</span>
-                        <span className="font-semibold text-[#15803D]">
-                          {formatNumber(row.fcmAccepted)}
-                        </span>
-                      </td>
-                      <td className="px-3 py-3.5 text-right font-mono text-xs text-[#5D657A] tabular-nums">
-                        {formatNumber(row.displayed)}
-                      </td>
-                      <td className="px-3 py-3.5 text-right font-mono text-xs font-semibold text-[#15803D] tabular-nums">
-                        {formatNumber(row.clicked)}
-                      </td>
-                      <td className="px-3 py-3.5 text-right font-mono text-xs font-semibold text-[#0E1117] tabular-nums">
-                        {formatPercent(row.rates.clickRateVsAcceptedPct)}
-                      </td>
-                      <td className="px-6 py-3.5 text-right">
-                        <Link href={`/games/${row.id}`} className="inline-flex">
-                          <CircleActionIcon className="h-7 w-7" />
-                        </Link>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </Card>
-
-          {/* Campaign-Wise Performance */}
-          <Card padding="p-0" className="overflow-hidden">
-            <div className="border-b border-[#F1F3F9] px-6 py-5">
-              <h2 className="font-display text-base font-bold text-[#0E1117]">
-                Campaign-Wise Performance
-              </h2>
-              <p className="mt-0.5 text-xs text-[#8E95A9]">
-                Recent campaigns in the selected date window with full funnel rates.
-              </p>
-            </div>
-            {campaignStats.length === 0 ? (
-              <div className="p-8 text-center text-xs text-[#8E95A9]">
-                No campaigns recorded in this window yet.
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead className="border-b border-[#F1F3F9] bg-[#FAFBFD] text-[11.5px] font-medium text-[#8E95A9]">
-                    <tr>
-                      <th className="px-6 py-3.5">Campaign</th>
-                      <th className="px-4 py-3.5">Status</th>
-                      <th className="px-4 py-3.5 text-right">Submitted</th>
-                      <th className="px-4 py-3.5 text-right">Accepted (%)</th>
-                      <th className="px-4 py-3.5 text-right">Displayed</th>
-                      <th className="px-4 py-3.5 text-right">Clicked</th>
-                      <th className="px-4 py-3.5 text-right">Click / Accepted</th>
-                      <th className="px-4 py-3.5 text-right">Date (IST)</th>
-                      <th className="px-6 py-3.5 text-right" aria-label="Open" />
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#F1F3F9]">
-                    {campaignStats.map((c) => {
-                      const clicked =
-                        c.notificationsOpened + (c.notificationActionsClicked || 0);
-                      return (
-                        <tr key={c.id} className="group transition-colors hover:bg-[#F8F9FC]">
-                          <td className="px-6 py-3.5">
-                            <Link
-                              href={`/campaigns/${c.id}`}
-                              className="font-semibold text-[#0E1117] transition-colors hover:text-[#4F46E5]"
-                            >
-                              {c.name}
-                            </Link>
-                          </td>
-                          <td className="px-4 py-3.5">
-                            <StatusBadge status={c.status} />
-                          </td>
-                          <td className="px-4 py-3.5 text-right font-mono text-xs tabular-nums text-[#5D657A]">
-                            {formatNumber(c.messagesSubmitted)}
-                          </td>
-                          <td className="px-4 py-3.5 text-right font-mono text-xs tabular-nums text-[#0E1117]">
-                            {formatNumber(c.fcmAccepted)} ({formatPercent(c.rates.fcmAcceptanceRatePct)})
-                          </td>
-                          <td className="px-4 py-3.5 text-right font-mono text-xs tabular-nums text-[#5D657A]">
-                            {formatNumber(c.notificationsDisplayed)}
-                          </td>
-                          <td className="px-4 py-3.5 text-right font-mono text-xs font-semibold text-[#15803D] tabular-nums">
-                            {formatNumber(clicked)}
-                          </td>
-                          <td className="px-4 py-3.5 text-right font-mono text-xs tabular-nums text-[#5D657A]">
-                            {formatPercent(c.rates.openRateVsFcmAcceptedPct)}
-                          </td>
-                          <td className="px-4 py-3.5 text-right font-mono text-xs whitespace-nowrap text-[#8E95A9] tabular-nums">
-                            {formatIstDateTime(c.submittedAt || c.createdAt)}
-                          </td>
-                          <td className="px-6 py-3.5 text-right">
-                            <Link href={`/campaigns/${c.id}`} className="inline-flex">
-                              <CircleActionIcon className="h-7 w-7" />
-                            </Link>
-                          </td>
-                        </tr>
-                      );
-                    })}
                   </tbody>
                 </table>
               </div>

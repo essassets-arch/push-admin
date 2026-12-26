@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { Button } from './Primitives';
 
-export type DateRangePreset = 'today' | 'yesterday' | '7d' | '30d' | 'custom';
+export type DateRangePreset = 'today' | 'yesterday' | '7d' | '30d' | '90d' | 'all' | 'custom';
 
 export interface DateRangeValue {
   preset: DateRangePreset;
@@ -16,6 +16,16 @@ export const DATE_RANGE_PRESETS: ReadonlyArray<{ key: DateRangePreset; label: st
   { key: 'yesterday', label: 'Yesterday' },
   { key: '7d', label: 'Last 7 Days' },
   { key: '30d', label: 'Last 30 Days' },
+  { key: 'custom', label: 'Custom Range' },
+] as const;
+
+export const EXTENDED_DATE_RANGE_PRESETS: ReadonlyArray<{ key: DateRangePreset; label: string }> = [
+  { key: 'today', label: 'Today' },
+  { key: 'yesterday', label: 'Yesterday' },
+  { key: '7d', label: 'Last 7 Days' },
+  { key: '30d', label: 'Last 30 Days' },
+  { key: '90d', label: 'Last 90 Days' },
+  { key: 'all', label: 'All Time' },
   { key: 'custom', label: 'Custom Range' },
 ] as const;
 
@@ -66,6 +76,10 @@ export function formatDateRangeLabel(range: DateRangeValue): string {
       return 'Last 7 Days';
     case '30d':
       return 'Last 30 Days';
+    case '90d':
+      return 'Last 90 Days';
+    case 'all':
+      return 'All Time';
     case 'custom':
       return range.from && range.to
         ? range.from === range.to
@@ -80,6 +94,7 @@ export function DateRangeFilterBar({
   onChange,
   defaultCustomEndDate,
   allowFuture = false,
+  extendedPresets = false,
   idPrefix = 'date-range',
   rightSlot,
   className = 'mb-5',
@@ -88,10 +103,12 @@ export function DateRangeFilterBar({
   onChange: (next: DateRangeValue) => void;
   defaultCustomEndDate?: string | null;
   allowFuture?: boolean;
+  extendedPresets?: boolean;
   idPrefix?: string;
   rightSlot?: React.ReactNode;
   className?: string;
 }) {
+  const presetsList = extendedPresets ? EXTENDED_DATE_RANGE_PRESETS : DATE_RANGE_PRESETS;
   const [draftFrom, setDraftFrom] = useState(value.from);
   const [draftTo, setDraftTo] = useState(value.to);
   const [error, setError] = useState<string | null>(null);
@@ -148,7 +165,7 @@ export function DateRangeFilterBar({
           aria-label="Date range filter"
           className="inline-flex flex-wrap items-center gap-1 rounded-2xl border border-[#ECEEF5] bg-white p-1.5 shadow-[0_2px_10px_rgba(15,23,42,0.03)] sm:rounded-full"
         >
-          {DATE_RANGE_PRESETS.map((p) => (
+          {presetsList.map((p) => (
             <button
               key={p.key}
               type="button"
