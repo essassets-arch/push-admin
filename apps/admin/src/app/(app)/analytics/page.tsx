@@ -1250,7 +1250,7 @@ export default function AnalyticsPage() {
                   Game-Wise Performance
                 </h2>
                 <p className="mt-0.5 text-xs text-[#8E95A9]">
-                  Store downloads, installations, uninstalls, active players, and notification clicks for each game.
+                  Store downloads, installations, active players, and notification clicks for each game.
                 </p>
               </div>
               {canRecordDownloads && (
@@ -1266,7 +1266,6 @@ export default function AnalyticsPage() {
                     <th className="px-6 py-3.5">Game</th>
                     <th className="px-3 py-3.5 text-right whitespace-nowrap">Downloads</th>
                     <th className="px-3 py-3.5 text-right whitespace-nowrap">Installations</th>
-                    <th className="px-3 py-3.5 text-right whitespace-nowrap">Uninstalls</th>
                     <th className="px-3 py-3.5 text-right whitespace-nowrap">Active Players</th>
                     <th className="px-3 py-3.5 text-right whitespace-nowrap">Allowed / Denied</th>
                     <th className="px-3 py-3.5 text-right whitespace-nowrap">Ready to Notify</th>
@@ -1319,20 +1318,6 @@ export default function AnalyticsPage() {
                             (+{formatNumber(row.registeredInRange)})
                           </span>
                         )}
-                      </td>
-                      <td
-                        className="px-3 py-3.5 text-right font-mono text-xs tabular-nums"
-                        title="Devices that uninstalled the game or stopped receiving push messages"
-                      >
-                        <span
-                          className={
-                            (row.uninstalledDevices ?? 0) > 0
-                              ? 'font-semibold text-[#DC2626]'
-                              : 'text-[#8E95A9]'
-                          }
-                        >
-                          {formatNumber(row.uninstalledDevices ?? 0)}
-                        </span>
                       </td>
                       <td className="px-3 py-3.5 text-right font-mono text-xs text-[#5D657A] tabular-nums">
                         {formatNumber(row.activeDevices)}
