@@ -491,15 +491,27 @@ export class AnalyticsService {
         _sum: { downloads: true },
         _count: { _all: true },
       }),
-      this.prisma.notificationCampaign.aggregate({
-        where: {
-          deletedAt: null,
-          createdAt: { gte: range.from, lte: range.to },
-          ...(validGameId ? { targets: { some: { gameId: validGameId } } } : {}),
-        },
-        _count: { _all: true },
-        _sum: { estimatedTargetCount: true },
-      }),
+      validPlatform
+        ? this.prisma.$queryRaw<Array<{ campaign_count: bigint }>>(Prisma.sql`
+            SELECT COUNT(DISTINCT d.campaign_id) AS campaign_count
+            FROM notification_deliveries d
+            INNER JOIN device_installations i ON i.id = d.installation_id
+            WHERE d.created_at >= ${range.from}
+              AND d.created_at <= ${range.to}
+              AND NOT EXISTS (
+                SELECT 1 FROM notification_deliveries r WHERE r.retry_of_delivery_id = d.id
+              )
+              ${delGameSqlFilter}
+              ${platSqlFilter}
+          `).then((rows) => ({ _count: { _all: Number(rows[0]?.campaign_count ?? 0) } }))
+        : this.prisma.notificationCampaign.aggregate({
+            where: {
+              deletedAt: null,
+              createdAt: { gte: range.from, lte: range.to },
+              ...(validGameId ? { targets: { some: { gameId: validGameId } } } : {}),
+            },
+            _count: { _all: true },
+          }),
       // Latest (non-superseded) delivery attempts per game
       this.prisma.$queryRaw<
         Array<{
@@ -900,7 +912,8 @@ export class AnalyticsService {
         : null;
     const acceptedNotClicked = Math.max(0, totalFcmAccepted - uniqueClicksCount);
     const totalCampaignsInRange = campaignAgg._count._all;
-    const totalTargetedRecipientsInRange = campaignAgg._sum.estimatedTargetCount ?? 0;
+    // Actual scoped targeted recipients from non-superseded recipient deliveries (100% game + platform + range aligned)
+    const totalTargetedRecipientsInRange = totalSubmitted + totalPending;
 
     const totalFailed = totalFailedPerm + totalFailedTrans;
     const totalClicked = uniqueClicksCount;
@@ -1162,7 +1175,7 @@ export class AnalyticsService {
                   confirmedDeliveredCount,
                   totalTargetedRecipientsInRange > 0
                     ? totalTargetedRecipientsInRange
-                    : totalSubmitted,
+                    : totalFcmAccepted,
                 )
               : null,
           receivedVsAcceptedPct: pct(totalReceived, totalFcmAccepted),
