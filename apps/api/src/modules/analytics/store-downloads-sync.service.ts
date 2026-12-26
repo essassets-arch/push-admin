@@ -95,7 +95,8 @@ export function parseCsvLine(line: string): string[] {
 
 /**
  * Parses a Google Play `installs_<pkg>_<YYYYMM>_overview.csv` file into daily download counts.
- * Uses `Daily Device Installs` (Play Console Device Acquisitions) as primary metric.
+ * Uses `Install events` (Google Play Console headline "Device acquisitions · All devices") as primary metric,
+ * with fallback to `Daily Device Installs` or `Daily User Installs` if absent.
  */
 export function parseGooglePlayOverviewCsv(
   csvText: string,
@@ -108,9 +109,9 @@ export function parseGooglePlayOverviewCsv(
 
   const header = parseCsvLine(lines[0]).map((h) => h.toLowerCase());
   const dateIdx = header.findIndex((h) => h === 'date');
-  let downloadsIdx = header.findIndex((h) => h === 'daily device installs');
+  let downloadsIdx = header.findIndex((h) => h === 'install events');
+  if (downloadsIdx < 0) downloadsIdx = header.findIndex((h) => h === 'daily device installs');
   if (downloadsIdx < 0) downloadsIdx = header.findIndex((h) => h === 'daily user installs');
-  if (downloadsIdx < 0) downloadsIdx = header.findIndex((h) => h === 'install events');
   if (dateIdx < 0 || downloadsIdx < 0) return [];
 
   const rows: Array<{ reportDate: string; downloads: number }> = [];
@@ -425,14 +426,16 @@ export class StoreDownloadsSyncService implements OnModuleInit, OnModuleDestroy 
       }
 
       if (permissionDenied) {
+        const msg =
+          'Google Play Console returned 403 Forbidden for the reports bucket. Confirm the service account has "View app information and download bulk reports (read-only)" permission (Google can take up to 24 hours to propagate new invitations).';
+        this.logger.warn(msg);
         return {
           configured: true,
           status: 'error',
           rowsUpserted: 0,
           downloadsSynced: 0,
           gamesMatched: 0,
-          error:
-            'Google Play Console returned 403 Forbidden for the reports bucket. Confirm the service account has "View app information and download bulk reports (read-only)" permission (Google can take 5-15 minutes to propagate new invitations).',
+          error: msg,
         };
       }
 
@@ -453,7 +456,7 @@ export class StoreDownloadsSyncService implements OnModuleInit, OnModuleDestroy 
                 update: {
                   downloads: r.downloads,
                   source: StoreDownloadSource.GOOGLE_PLAY_API,
-                  notes: 'Google Play Console bulk report (Daily Device Installs)',
+                  notes: 'Google Play Console bulk report (Device acquisitions / Install events)',
                   ...(recordedById ? { recordedById } : {}),
                 },
                 create: {
@@ -462,7 +465,7 @@ export class StoreDownloadsSyncService implements OnModuleInit, OnModuleDestroy 
                   reportDate: r.reportDate,
                   downloads: r.downloads,
                   source: StoreDownloadSource.GOOGLE_PLAY_API,
-                  notes: 'Google Play Console bulk report (Daily Device Installs)',
+                  notes: 'Google Play Console bulk report (Device acquisitions / Install events)',
                   ...(recordedById ? { recordedById } : {}),
                 },
               }),
