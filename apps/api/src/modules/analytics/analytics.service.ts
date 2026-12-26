@@ -471,6 +471,7 @@ export class AnalyticsService {
     // Aggregate per-game and global device metrics cleanly from one grouped query
     type GameDeviceAgg = {
       totalRegistered: number;
+      uninstalledDevices: number;
       eligibleDevices: number;
       androidRegistered: number;
       iosRegistered: number;
@@ -492,6 +493,7 @@ export class AnalyticsService {
 
     const emptyDevAgg = (): GameDeviceAgg => ({
       totalRegistered: 0,
+      uninstalledDevices: 0,
       eligibleDevices: 0,
       androidRegistered: 0,
       iosRegistered: 0,
@@ -538,6 +540,15 @@ export class AnalyticsService {
       if (row.status === InstallationStatus.ACTIVE) bucket.statusActive += c;
       else if (row.status === InstallationStatus.DISABLED) bucket.statusDisabled += c;
       else bucket.statusRevoked += c;
+
+      const isUninstalled =
+        row.tokenStatus === TokenStatus.UNREGISTERED ||
+        row.tokenStatus === TokenStatus.INVALID ||
+        row.status === InstallationStatus.DISABLED ||
+        row.status === InstallationStatus.REVOKED;
+      if (isUninstalled) {
+        bucket.uninstalledDevices += c;
+      }
 
       const isEligible =
         gameTargetable &&
@@ -754,6 +765,7 @@ export class AnalyticsService {
         androidDownloads: st?.android ?? null,
         iosDownloads: st?.ios ?? null,
         totalRegistered: dev.totalRegistered,
+        uninstalledDevices: dev.uninstalledDevices,
         registeredInRange: regRangeByGame.get(g.id) ?? 0,
         activeDevices: active30dByGame.get(g.id) ?? 0,
         activeInRange: activeRangeByGame.get(g.id) ?? 0,
@@ -842,6 +854,7 @@ export class AnalyticsService {
       },
       devices: {
         totalRegistered: globalDev.totalRegistered,
+        uninstalledDevices: globalDev.uninstalledDevices,
         registeredInRange: totalRegisteredInRange,
         activeDevices: totalActiveDevices30d,
         activeInRange: totalActiveInRange,

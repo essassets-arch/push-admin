@@ -60,6 +60,7 @@ describe('07 — Publisher Analytics Funnel, Store Downloads Import & Device Bre
     expect(res.body.storeDownloads.hasStoreData).toBe(false);
     expect(res.body.storeDownloads.totalDownloads).toBeNull();
     expect(res.body.devices).toHaveProperty('totalRegistered');
+    expect(res.body.devices).toHaveProperty('uninstalledDevices');
     expect(res.body.devices).toHaveProperty('activeDevices');
     expect(res.body.devices).toHaveProperty('eligibleDevices');
     expect(res.body.devices.permissions).toHaveProperty('provisional');
@@ -71,6 +72,7 @@ describe('07 — Publisher Analytics Funnel, Store Downloads Import & Device Bre
     expect(Array.isArray(res.body.perGame)).toBe(true);
     expect(res.body.perGame.length).toBe(1);
     expect(res.body.perGame[0].storeDownloads).toBeNull();
+    expect(typeof res.body.perGame[0].uninstalledDevices).toBe('number');
   });
 
   it('imports Android & iOS store downloads idempotently and exposes platform-filtered totals', async () => {

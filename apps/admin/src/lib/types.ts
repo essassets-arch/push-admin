@@ -419,6 +419,7 @@ export interface PublisherPerGameRow {
   androidDownloads: number | null;
   iosDownloads: number | null;
   totalRegistered: number;
+  uninstalledDevices?: number;
   registeredInRange: number;
   activeDevices: number;
   activeInRange: number;
@@ -487,6 +488,7 @@ export interface PublisherAnalyticsResponse {
   };
   devices: {
     totalRegistered: number;
+    uninstalledDevices?: number;
     registeredInRange: number;
     activeDevices: number;
     activeInRange: number;

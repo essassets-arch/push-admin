@@ -18,6 +18,7 @@ import {
   ShieldCheck,
   Smartphone,
   Upload,
+  UserMinus,
 } from 'lucide-react';
 import {
   Bar,
@@ -465,6 +466,8 @@ export default function AnalyticsPage() {
                 className="flex flex-wrap items-center gap-2 rounded-2xl border border-[#ECEEF5] bg-white px-3 py-1 sm:rounded-full"
               >
                 <input
+                  id="analytics-custom-from"
+                  name="customFrom"
                   type="date"
                   aria-label="Start date"
                   value={draftCustomFrom}
@@ -477,6 +480,8 @@ export default function AnalyticsPage() {
                 />
                 <span className="text-xs text-[#8E95A9]">to</span>
                 <input
+                  id="analytics-custom-to"
+                  name="customTo"
                   type="date"
                   aria-label="End date"
                   value={draftCustomTo}
@@ -684,7 +689,7 @@ export default function AnalyticsPage() {
                 </div>
               </div>
 
-              {/* 2. Registered Devices */}
+              {/* 2. Installations */}
               <Link
                 href={`/devices${gameId ? `?gameId=${gameId}` : ''}`}
                 className="group flex flex-col justify-between rounded-[24px] border border-[#ECEEF5] bg-white p-5 shadow-[0_2px_14px_rgba(15,23,42,0.03)] transition-all hover:-translate-y-0.5 hover:border-[#D7DCF4]"
@@ -692,7 +697,7 @@ export default function AnalyticsPage() {
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-[13px] font-medium text-[#5D657A]">
                     <Smartphone className="h-4 w-4 text-[#0E1117]" />
-                    <span>Registered</span>
+                    <span>Installations</span>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <span className="rounded-full bg-[#EEF0FF] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#4F46E5] tabular-nums">
@@ -706,13 +711,13 @@ export default function AnalyticsPage() {
                     {formatNumber(pub.devices.totalRegistered)}
                   </div>
                   <p className="mt-2 text-xs text-[#8E95A9]">
-                    Total audience · Android: {formatNumber(pub.devices.androidRegistered)} · iOS:{' '}
+                    Total devices · Android: {formatNumber(pub.devices.androidRegistered)} · iOS:{' '}
                     {formatNumber(pub.devices.iosRegistered)}
                   </p>
                 </div>
               </Link>
 
-              {/* 3. Notification Allowed */}
+              {/* 3. Notifications Allowed */}
               <Link
                 href={`/devices?permissionStatus=GRANTED${gameId ? `&gameId=${gameId}` : ''}${platform ? `&platform=${platform}` : ''}`}
                 className="group flex flex-col justify-between rounded-[24px] border border-[#ECEEF5] bg-white p-5 shadow-[0_2px_14px_rgba(15,23,42,0.03)] transition-all hover:-translate-y-0.5 hover:border-[#D3F4E0]"
@@ -720,7 +725,7 @@ export default function AnalyticsPage() {
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-[13px] font-medium text-[#5D657A]">
                     <Bell className="h-4 w-4 text-[#16A34A]" />
-                    <span>Allowed</span>
+                    <span>Notifications Allowed</span>
                   </div>
                   <span className="rounded-full bg-[#EDFBF3] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#15803D]">
                     {formatPercent(pub.devices.permissions.optInRatePct)}
@@ -731,13 +736,12 @@ export default function AnalyticsPage() {
                     {formatNumber(pub.devices.permissions.granted)}
                   </div>
                   <p className="mt-2 text-xs text-[#8E95A9]">
-                    Notification permission granted · Denied:{' '}
-                    {formatNumber(pub.devices.permissions.denied)}
+                    Permission allowed · Denied: {formatNumber(pub.devices.permissions.denied)}
                   </p>
                 </div>
               </Link>
 
-              {/* 4. Eligible Devices */}
+              {/* 4. Ready to Notify */}
               <Link
                 href={`/devices?status=ACTIVE${gameId ? `&gameId=${gameId}` : ''}${platform ? `&platform=${platform}` : ''}`}
                 className="group flex flex-col justify-between rounded-[24px] border border-[#ECEEF5] bg-white p-5 shadow-[0_2px_14px_rgba(15,23,42,0.03)] transition-all hover:-translate-y-0.5 hover:border-[#D7DCF4]"
@@ -745,7 +749,7 @@ export default function AnalyticsPage() {
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-[13px] font-medium text-[#5D657A]">
                     <ShieldCheck className="h-4 w-4 text-[#4F46E5]" />
-                    <span>Eligible</span>
+                    <span>Ready to Notify</span>
                   </div>
                   <span className="rounded-full bg-[#EEF0FF] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#4F46E5]">
                     {formatPercent(pub.notifications.rates.eligibleVsRegisteredPct)}
@@ -756,26 +760,37 @@ export default function AnalyticsPage() {
                     {formatNumber(pub.devices.eligibleDevices)}
                   </div>
                   <p className="mt-2 text-xs text-[#8E95A9]">
-                    Valid, active &amp; targetable · Active (30d):{' '}
-                    {formatNumber(pub.devices.activeDevices)}
+                    Still installed &amp; reachable · Uninstalls:{' '}
+                    {formatNumber(pub.devices.uninstalledDevices ?? pub.devices.tokenHealth.unregistered)}
                   </p>
                 </div>
               </Link>
             </div>
 
-            {/* Compact Secondary Metric Strip (Active / Denied / Provisional / Failed) */}
-            <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {/* Compact Secondary Metric Strip (Active / Uninstalls / Denied / Reachable / Failed) */}
+            <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-5">
               <div className="flex items-center justify-between rounded-[18px] border border-[#ECEEF5] bg-white px-4 py-3">
                 <span className="flex items-center gap-2 text-xs font-medium text-[#5D657A]">
-                  <Activity className="h-3.5 w-3.5 text-[#4F46E5]" /> Active Devices (30d)
+                  <Activity className="h-3.5 w-3.5 text-[#4F46E5]" /> Active Players (30d)
                 </span>
                 <span className="font-mono text-sm font-bold text-[#0E1117] tabular-nums">
                   {formatNumber(pub.devices.activeDevices)}
                 </span>
               </div>
+              <Link
+                href={`/devices?tokenStatus=UNREGISTERED${gameId ? `&gameId=${gameId}` : ''}${platform ? `&platform=${platform}` : ''}`}
+                className="flex items-center justify-between rounded-[18px] border border-[#ECEEF5] bg-white px-4 py-3 transition-colors hover:border-[#FECACA] hover:bg-[#FFF9F9]"
+              >
+                <span className="flex items-center gap-2 text-xs font-medium text-[#5D657A]">
+                  <UserMinus className="h-3.5 w-3.5 text-[#DC2626]" /> Uninstalls
+                </span>
+                <span className="font-mono text-sm font-bold text-[#DC2626] tabular-nums">
+                  {formatNumber(pub.devices.uninstalledDevices ?? pub.devices.tokenHealth.unregistered)}
+                </span>
+              </Link>
               <div className="flex items-center justify-between rounded-[18px] border border-[#ECEEF5] bg-white px-4 py-3">
                 <span className="flex items-center gap-2 text-xs font-medium text-[#5D657A]">
-                  <BellOff className="h-3.5 w-3.5 text-[#DC2626]" /> Notification Denied
+                  <BellOff className="h-3.5 w-3.5 text-[#DC2626]" /> Notifications Denied
                 </span>
                 <span className="font-mono text-sm font-bold text-[#DC2626] tabular-nums">
                   {formatNumber(pub.devices.permissions.denied)}
@@ -783,7 +798,7 @@ export default function AnalyticsPage() {
               </div>
               <div className="flex items-center justify-between rounded-[18px] border border-[#ECEEF5] bg-white px-4 py-3">
                 <span className="flex items-center gap-2 text-xs font-medium text-[#5D657A]">
-                  <CheckCircle2 className="h-3.5 w-3.5 text-[#15803D]" /> Valid Tokens
+                  <CheckCircle2 className="h-3.5 w-3.5 text-[#15803D]" /> Active Installs
                 </span>
                 <span className="font-mono text-sm font-bold text-[#15803D] tabular-nums">
                   {formatNumber(pub.devices.tokenHealth.valid)}
@@ -947,8 +962,8 @@ export default function AnalyticsPage() {
               <div className="space-y-3.5">
                 {[
                   {
-                    label: 'Notifications Submitted',
-                    hint: 'Dispatched from backend to Firebase',
+                    label: 'Notifications Sent',
+                    hint: 'Total push messages sent to Firebase',
                     value: pub.notifications.submitted,
                     denominator: Math.max(pub.notifications.submitted, 1),
                     rateLabel: pub.notifications.submitted > 0 ? '100%' : '—',
@@ -956,31 +971,31 @@ export default function AnalyticsPage() {
                   },
                   {
                     label: 'Accepted by Firebase',
-                    hint: 'Server accepted (not handset confirmed)',
+                    hint: 'Accepted for delivery (not handset confirmed)',
                     value: pub.notifications.fcmAccepted,
                     denominator: Math.max(pub.notifications.submitted, 1),
                     rateLabel: `${formatPercent(pub.notifications.rates.fcmAcceptanceRatePct)} of sent`,
                     barColor: 'bg-[#7C83F7]',
                   },
                   {
-                    label: 'Received by Devices',
-                    hint: 'App-confirmed device receipt event',
+                    label: 'Received on Phones',
+                    hint: 'Confirmed delivered to player phone',
                     value: pub.notifications.received,
                     denominator: Math.max(pub.notifications.submitted, 1),
                     rateLabel: `${formatPercent(pub.notifications.rates.receivedVsAcceptedPct)} of accepted`,
                     barColor: 'bg-[#60A5FA]',
                   },
                   {
-                    label: 'Displayed on Devices',
-                    hint: 'App-confirmed system tray display',
+                    label: 'Shown on Phones',
+                    hint: 'Confirmed shown in notification tray',
                     value: pub.notifications.displayed,
                     denominator: Math.max(pub.notifications.submitted, 1),
                     rateLabel: `${formatPercent(pub.notifications.rates.displayedVsAcceptedPct)} of accepted`,
                     barColor: 'bg-[#38BDF8]',
                   },
                   {
-                    label: 'Clicked / Opened',
-                    hint: `${formatNumber(pub.notifications.opened)} opens · ${formatNumber(pub.notifications.actionClicked)} action clicks`,
+                    label: 'Notifications Clicked',
+                    hint: `${formatNumber(pub.notifications.opened)} opened · ${formatNumber(pub.notifications.actionClicked)} button clicks`,
                     value: pub.notifications.clicked,
                     denominator: Math.max(pub.notifications.submitted, 1),
                     rateLabel: `${formatPercent(pub.notifications.rates.clickRateVsAcceptedPct)} of accepted`,
@@ -1235,7 +1250,7 @@ export default function AnalyticsPage() {
                   Game-Wise Performance
                 </h2>
                 <p className="mt-0.5 text-xs text-[#8E95A9]">
-                  Store downloads, registered installations, permissions, eligibility, and notification clicks per title.
+                  Store downloads, installations, uninstalls, active players, and notification clicks for each game.
                 </p>
               </div>
               {canRecordDownloads && (
@@ -1249,15 +1264,16 @@ export default function AnalyticsPage() {
                 <thead className="border-b border-[#F1F3F9] bg-[#FAFBFD] text-[11.5px] font-medium text-[#8E95A9]">
                   <tr>
                     <th className="px-6 py-3.5">Game</th>
-                    <th className="px-3 py-3.5 text-right">Downloads</th>
-                    <th className="px-3 py-3.5 text-right">Registered</th>
-                    <th className="px-3 py-3.5 text-right">Active (30d)</th>
-                    <th className="px-3 py-3.5 text-right">Allowed / Denied</th>
-                    <th className="px-3 py-3.5 text-right">Eligible</th>
-                    <th className="px-3 py-3.5 text-right">Sent / Accepted</th>
-                    <th className="px-3 py-3.5 text-right">Displayed</th>
-                    <th className="px-3 py-3.5 text-right">Clicked</th>
-                    <th className="px-3 py-3.5 text-right">Click Rate</th>
+                    <th className="px-3 py-3.5 text-right whitespace-nowrap">Downloads</th>
+                    <th className="px-3 py-3.5 text-right whitespace-nowrap">Installations</th>
+                    <th className="px-3 py-3.5 text-right whitespace-nowrap">Uninstalls</th>
+                    <th className="px-3 py-3.5 text-right whitespace-nowrap">Active Players</th>
+                    <th className="px-3 py-3.5 text-right whitespace-nowrap">Allowed / Denied</th>
+                    <th className="px-3 py-3.5 text-right whitespace-nowrap">Ready to Notify</th>
+                    <th className="px-3 py-3.5 text-right whitespace-nowrap">Notifications Sent</th>
+                    <th className="px-3 py-3.5 text-right whitespace-nowrap">Shown</th>
+                    <th className="px-3 py-3.5 text-right whitespace-nowrap">Notification Clicked</th>
+                    <th className="px-3 py-3.5 text-right whitespace-nowrap">Click Rate</th>
                     <th className="px-6 py-3.5 text-right" aria-label="Open" />
                   </tr>
                 </thead>
@@ -1296,13 +1312,27 @@ export default function AnalyticsPage() {
                           '—'
                         )}
                       </td>
-                      <td className="px-3 py-3.5 text-right font-mono text-xs font-semibold text-[#0E1117] tabular-nums">
+                      <td className="px-3 py-3.5 text-right font-mono text-xs font-semibold text-[#0E1117] whitespace-nowrap tabular-nums">
                         <span>{formatNumber(row.totalRegistered)}</span>
                         {row.registeredInRange > 0 && (
                           <span className="ml-1 text-[10.5px] font-medium text-[#4F46E5]">
                             (+{formatNumber(row.registeredInRange)})
                           </span>
                         )}
+                      </td>
+                      <td
+                        className="px-3 py-3.5 text-right font-mono text-xs tabular-nums"
+                        title="Devices that uninstalled the game or stopped receiving push messages"
+                      >
+                        <span
+                          className={
+                            (row.uninstalledDevices ?? 0) > 0
+                              ? 'font-semibold text-[#DC2626]'
+                              : 'text-[#8E95A9]'
+                          }
+                        >
+                          {formatNumber(row.uninstalledDevices ?? 0)}
+                        </span>
                       </td>
                       <td className="px-3 py-3.5 text-right font-mono text-xs text-[#5D657A] tabular-nums">
                         {formatNumber(row.activeDevices)}
@@ -1323,8 +1353,13 @@ export default function AnalyticsPage() {
                       <td className="px-3 py-3.5 text-right font-mono text-xs font-semibold text-[#0E1117] tabular-nums">
                         {formatNumber(row.eligibleDevices)}
                       </td>
-                      <td className="px-3 py-3.5 text-right font-mono text-xs whitespace-nowrap tabular-nums">
-                        <span className="text-[#5D657A]">{formatNumber(row.messagesSubmitted)}</span>
+                      <td
+                        className="px-3 py-3.5 text-right font-mono text-xs whitespace-nowrap tabular-nums"
+                        title={`${formatNumber(row.messagesSubmitted)} sent · ${formatNumber(row.fcmAccepted)} accepted by Firebase`}
+                      >
+                        <span className="font-semibold text-[#0E1117]">
+                          {formatNumber(row.messagesSubmitted)}
+                        </span>
                         <span className="mx-1 text-[#CBD1E0]">/</span>
                         <span className="font-semibold text-[#15803D]">
                           {formatNumber(row.fcmAccepted)}
