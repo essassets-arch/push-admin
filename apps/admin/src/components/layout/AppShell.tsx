@@ -11,7 +11,6 @@ import {
   FileText,
   Gamepad2,
   History,
-  Layers,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -43,7 +42,6 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Overview', href: '/overview', icon: LayoutDashboard, permission: 'overview:read', group: 'core' },
   { label: 'Send Notification', href: '/send', icon: Send, permission: 'campaigns:write', group: 'core' },
   { label: 'Notification History', href: '/history', icon: History, permission: 'campaigns:read', group: 'core' },
-  { label: 'Campaigns', href: '/campaigns', icon: Layers, permission: 'campaigns:read', group: 'core' },
   { label: 'Scheduled', href: '/scheduled', icon: CalendarClock, permission: 'schedules:read', group: 'core' },
   { label: 'Games', href: '/games', icon: Gamepad2, permission: 'games:read', group: 'assets' },
   { label: 'Devices', href: '/devices', icon: Smartphone, permission: 'devices:read', group: 'assets' },
@@ -131,7 +129,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const renderNavLink = (item: NavItem) => {
     const Icon = item.icon;
-    const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+    const active =
+      pathname === item.href ||
+      pathname.startsWith(`${item.href}/`) ||
+      (item.href === '/history' && (pathname === '/campaigns' || pathname.startsWith('/campaigns/')));
     return (
       <Link
         key={item.href}

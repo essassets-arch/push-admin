@@ -88,6 +88,7 @@ function rejectUpgrade(socket: Duplex, statusCode: number, reason: string): void
 export class RealtimeAnalyticsService implements OnApplicationBootstrap, OnModuleDestroy {
   private wss: WebSocketServer | null = null;
   private subClient: Redis | null = null;
+  private subReady = false;
   private heartbeatTimer: NodeJS.Timeout | null = null;
   private coalesceTimer: NodeJS.Timeout | null = null;
   private pendingEvent: RealtimeAnalyticsEvent | null = null;
@@ -127,13 +128,38 @@ export class RealtimeAnalyticsService implements OnApplicationBootstrap, OnModul
 
     httpServer.on('upgrade', this.upgradeHandler);
 
-    // Subscribe to Redis Pub/Sub for multi-instance fan-out when Redis is active
+    // Subscribe to Redis Pub/Sub for multi-instance fan-out when Redis is active.
+    // Explicitly override lazyConnect/enableOfflineQueue inherited from mainClient!
     const baseRedis = this.redisService.getClient();
     if (baseRedis && this.redisService.isEnabled) {
       try {
-        const sub = baseRedis.duplicate();
+        const sub = baseRedis.duplicate({
+          lazyConnect: false,
+          enableOfflineQueue: true,
+          maxRetriesPerRequest: null,
+          enableReadyCheck: false,
+        });
         sub.on('error', (err) => {
+          this.subReady = false;
           appLogger.warn({ err: err.message }, 'Analytics WS Redis subscriber error');
+        });
+        sub.on('close', () => {
+          this.subReady = false;
+        });
+        sub.on('ready', () => {
+          void sub
+            .subscribe(REDIS_CHANNEL)
+            .then(() => {
+              this.subReady = true;
+              appLogger.info({ channel: REDIS_CHANNEL }, 'Analytics WS Redis Pub/Sub subscribed.');
+            })
+            .catch((err) => {
+              this.subReady = false;
+              appLogger.warn(
+                { err: err instanceof Error ? err.message : String(err) },
+                'Analytics WS Redis subscribe failed; falling back to local broadcast.',
+              );
+            });
         });
         sub.on('message', (_channel: string, raw: string) => {
           try {
@@ -143,14 +169,9 @@ export class RealtimeAnalyticsService implements OnApplicationBootstrap, OnModul
             // Ignore malformed pubsub payload
           }
         });
-        void sub.subscribe(REDIS_CHANNEL).catch((err) => {
-          appLogger.warn(
-            { err: err instanceof Error ? err.message : String(err) },
-            'Analytics WS Redis subscribe failed; falling back to local broadcast.',
-          );
-        });
         this.subClient = sub;
       } catch (err) {
+        this.subReady = false;
         appLogger.warn(
           { err: err instanceof Error ? err.message : String(err) },
           'Failed to initialize Redis Pub/Sub for analytics WebSocket.',
@@ -212,6 +233,7 @@ export class RealtimeAnalyticsService implements OnApplicationBootstrap, OnModul
     }
 
     if (this.subClient) {
+      this.subReady = false;
       await this.subClient.quit().catch(() => undefined);
       this.subClient = null;
     }
@@ -232,7 +254,7 @@ export class RealtimeAnalyticsService implements OnApplicationBootstrap, OnModul
     };
 
     const pub = this.redisService.getClient();
-    if (pub && this.redisService.isEnabled && this.redisService.isHealthy && this.subClient) {
+    if (pub && this.redisService.isEnabled && this.redisService.isHealthy && this.subReady) {
       void pub.publish(REDIS_CHANNEL, JSON.stringify(fullEvent)).catch(() => {
         this.scheduleBroadcast(fullEvent);
       });

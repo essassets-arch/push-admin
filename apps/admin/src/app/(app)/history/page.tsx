@@ -20,7 +20,7 @@ import {
   Search,
   Send,
   Smartphone,
-  Users,
+  WifiOff,
 } from 'lucide-react';
 import {
   Bar,
@@ -46,6 +46,7 @@ import {
   useToast,
 } from '@/components/ui/Primitives';
 import { ApiError, apiDownloadFile, apiFetch } from '@/lib/api-client';
+import { useAnalyticsRealtime } from '@/hooks/useAnalyticsRealtime';
 import { formatIstDateTime, formatNumber, formatPercent, humanStatusLabel } from '@/lib/format';
 import type {
   GameListItem,
@@ -193,16 +194,25 @@ function NotificationHistoryContent() {
     void loadHistory();
   }, [loadHistory]);
 
-  // Automatic background refresh (faster when campaigns are actively sending)
+  // Real-time WebSocket push updates
+  const realtime = useAnalyticsRealtime({
+    enabled: autoRefresh,
+    gameId,
+    platform: '',
+    onUpdate: () => {
+      void loadHistory(true);
+    },
+  });
+
+  // Fallback fast polling only while a campaign is actively sending in-flight
   const hasInFlight = Boolean(
     data?.items.some((c) => c.status === 'QUEUED' || c.status === 'PROCESSING'),
   );
   useEffect(() => {
-    if (!autoRefresh) return;
-    const ms = hasInFlight ? 4000 : 15000;
+    if (!autoRefresh || !hasInFlight) return;
     const timer = setInterval(() => {
       void loadHistory(true);
-    }, ms);
+    }, 4000);
     return () => clearInterval(timer);
   }, [autoRefresh, hasInFlight, loadHistory]);
 
@@ -329,16 +339,16 @@ function NotificationHistoryContent() {
 
   const summary = data?.summary;
   const audience = data?.audience;
+  const downloads = data?.downloads;
   const funnelBase = Math.max(summary?.successfullySent ?? 0, summary?.totalSubmitted ?? 0, 1);
 
   return (
     <div>
       <PageHeader
         title="Notification History"
-        subtitle={`${selectedGameName} · ${activePresetLabel} — Track every campaign sent, player clicks, remaining recipients, and safe retries.`}
+        subtitle={`${selectedGameName} · ${activePresetLabel} — Downloads, all devices, sent notifications, clicks, and failures in one place.`}
         breadcrumbs={[
           { label: 'Overview', href: '/overview' },
-          { label: 'Send Notification', href: '/send' },
           { label: 'Notification History' },
         ]}
         actions={
@@ -346,19 +356,34 @@ function NotificationHistoryContent() {
             <button
               type="button"
               onClick={() => setAutoRefresh((prev) => !prev)}
-              className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors cursor-pointer ${
-                autoRefresh
+              className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors cursor-pointer ${
+                realtime.status === 'connected'
                   ? 'border-[#D3F4E0] bg-[#EDFBF3] text-[#15803D]'
-                  : 'border-[#ECEEF5] bg-white text-[#5D657A] hover:text-[#0E1117]'
+                  : realtime.status === 'paused'
+                    ? 'border-[#ECEEF5] bg-white text-[#5D657A] hover:text-[#0E1117]'
+                    : 'border-[#FDE8C0] bg-[#FFF8EB] text-[#B45309]'
               }`}
-              title="Automatically refresh campaign delivery and click counts"
+              title="Real-time WebSocket live updates"
             >
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  autoRefresh ? 'animate-pulse bg-[#16A34A]' : 'bg-[#CBD1E0]'
-                }`}
-              />
-              {autoRefresh ? 'Live Auto-Refresh' : 'Auto-Refresh Off'}
+              {realtime.status === 'paused' ? (
+                <WifiOff className="h-3.5 w-3.5" />
+              ) : (
+                <span className="relative flex h-2 w-2">
+                  {realtime.status === 'connected' && (
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#22C55E] opacity-75" />
+                  )}
+                  <span
+                    className={`relative inline-flex h-2 w-2 rounded-full ${
+                      realtime.status === 'connected' ? 'bg-[#16A34A]' : 'bg-[#D97706]'
+                    }`}
+                  />
+                </span>
+              )}
+              {realtime.status === 'connected'
+                ? 'Live Updates'
+                : realtime.status === 'paused'
+                  ? 'Live Paused'
+                  : 'Connecting...'}
             </button>
 
             <Button
@@ -545,7 +570,6 @@ function NotificationHistoryContent() {
             <option value="createdAt:asc">Oldest First</option>
             <option value="fcmAcceptedCount:desc">Most Sent</option>
             <option value="failedCount:desc">Most Failed</option>
-            <option value="estimatedTargetCount:desc">Largest Audience</option>
             <option value="name:asc">Name (A–Z)</option>
           </select>
         </div>
@@ -570,35 +594,72 @@ function NotificationHistoryContent() {
         />
       ) : (
         <div className="space-y-6">
-          {/* 6-Card Notification History KPI Strip */}
-          <section aria-label="Campaign performance summary">
+          {/* 6 Simple Summary KPI Cards: Downloads, All Devices, Sent, Clicked, Not Clicked, Failed */}
+          <section aria-label="Notification summary">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-              {/* 1. Total Targeted */}
-              <div className="flex flex-col justify-between rounded-[24px] border border-[#ECEEF5] bg-white p-5 shadow-[0_2px_14px_rgba(15,23,42,0.03)]">
+              {/* 1. Downloads */}
+              <Link
+                href="/analytics"
+                className="group flex flex-col justify-between rounded-[24px] border border-[#ECEEF5] bg-white p-5 shadow-[0_2px_14px_rgba(15,23,42,0.03)] transition-all hover:-translate-y-0.5 hover:border-[#D7DCF4]"
+              >
                 <div className="flex items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5 text-xs font-medium text-[#5D657A]">
-                    <Users className="h-4 w-4 text-[#6366F1]" /> Total Targeted
+                    <Download className="h-4 w-4 text-[#6366F1]" /> Downloads
+                  </span>
+                  {downloads?.rangeStatus === 'PENDING_STORE_REPORT' && (
+                    <span className="rounded-full bg-[#FFF8EB] px-2 py-0.5 text-[10px] font-semibold text-[#B45309]">
+                      Store lag
+                    </span>
+                  )}
+                </div>
+                <div className="mt-3.5">
+                  {downloads?.rangeStatus === 'PENDING_STORE_REPORT' ? (
+                    <div className="font-display text-[22px] leading-none font-semibold text-[#5D657A]">
+                      Pending
+                    </div>
+                  ) : (
+                    <div className="font-display text-[30px] leading-none font-semibold text-[#0E1117] tabular-nums">
+                      {downloads && downloads.totalDownloads !== null
+                        ? formatNumber(downloads.totalDownloads)
+                        : '—'}
+                    </div>
+                  )}
+                  <p className="mt-2 text-[11.5px] text-[#8E95A9]">
+                    {downloads?.rangeStatus === 'PENDING_STORE_REPORT' && downloads.latestAvailableDate
+                      ? `Latest store day: ${formatShortDate(downloads.latestAvailableDate)}`
+                      : `Play: ${downloads?.androidDownloads !== null && downloads?.androidDownloads !== undefined ? formatNumber(downloads.androidDownloads) : '—'} · iOS: ${downloads?.iosDownloads !== null && downloads?.iosDownloads !== undefined ? formatNumber(downloads.iosDownloads) : '—'}`}
+                  </p>
+                </div>
+              </Link>
+
+              {/* 2. All Devices */}
+              <Link
+                href={`/devices${gameId ? `?gameId=${gameId}` : ''}`}
+                className="group flex flex-col justify-between rounded-[24px] border border-[#ECEEF5] bg-white p-5 shadow-[0_2px_14px_rgba(15,23,42,0.03)] transition-all hover:-translate-y-0.5 hover:border-[#D7DCF4]"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-xs font-medium text-[#5D657A]">
+                    <Smartphone className="h-4 w-4 text-[#0E1117]" /> All Devices
                   </span>
                   <span className="rounded-full bg-[#F4F5FA] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#5D657A]">
-                    {formatNumber(summary.totalCampaigns)} sent
+                    {formatNumber(summary.totalCampaigns)} sends
                   </span>
                 </div>
                 <div className="mt-3.5">
                   <div className="font-display text-[30px] leading-none font-semibold text-[#0E1117] tabular-nums">
-                    {formatNumber(summary.totalTargetedRecipients)}
+                    {formatNumber(audience.totalRegisteredDevices)}
                   </div>
                   <p className="mt-2 text-[11.5px] text-[#8E95A9]">
-                    {formatNumber(audience.totalRegisteredDevices)} devices ·{' '}
-                    {formatNumber(audience.notificationEnabledDevices)} allowed
+                    {formatNumber(audience.notificationEnabledDevices)} notifications allowed
                   </p>
                 </div>
-              </div>
+              </Link>
 
-              {/* 2. Successfully Sent */}
+              {/* 3. Sent */}
               <div className="flex flex-col justify-between rounded-[24px] border border-[#ECEEF5] bg-white p-5 shadow-[0_2px_14px_rgba(15,23,42,0.03)]">
                 <div className="flex items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5 text-xs font-medium text-[#5D657A]">
-                    <Send className="h-4 w-4 text-[#4F46E5]" /> Successfully Sent
+                    <Send className="h-4 w-4 text-[#4F46E5]" /> Sent
                   </span>
                   <span className="rounded-full bg-[#EEF0FF] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#4F46E5]">
                     {formatPercent(summary.deliveryRatePct)}
@@ -609,45 +670,16 @@ function NotificationHistoryContent() {
                     {formatNumber(summary.successfullySent)}
                   </div>
                   <p className="mt-2 text-[11.5px] text-[#8E95A9]">
-                    Accepted by Firebase ({formatNumber(summary.totalSubmitted)} attempted)
+                    Accepted ({formatNumber(summary.totalSubmitted)} attempted)
                   </p>
                 </div>
               </div>
 
-              {/* 3. Confirmed Delivered */}
+              {/* 4. Clicked */}
               <div className="flex flex-col justify-between rounded-[24px] border border-[#ECEEF5] bg-white p-5 shadow-[0_2px_14px_rgba(15,23,42,0.03)]">
                 <div className="flex items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5 text-xs font-medium text-[#5D657A]">
-                    <CheckCircle2 className="h-4 w-4 text-[#0284C7]" /> Delivered
-                  </span>
-                  <span className="rounded-full bg-[#F0F9FF] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#0369A1]">
-                    {summary.confirmedDelivered !== null
-                      ? formatPercent(summary.confirmedDeliveryRatePct)
-                      : 'App tracked'}
-                  </span>
-                </div>
-                <div className="mt-3.5">
-                  {summary.confirmedDelivered !== null ? (
-                    <div className="font-display text-[30px] leading-none font-semibold text-[#0E1117] tabular-nums">
-                      {formatNumber(summary.confirmedDelivered)}
-                    </div>
-                  ) : (
-                    <div className="font-display text-[22px] leading-none font-semibold text-[#8E95A9]">
-                      Unavailable
-                    </div>
-                  )}
-                  <p className="mt-2 text-[11.5px] text-[#8E95A9]">
-                    App-confirmed receipts · Shown:{' '}
-                    {summary.impressions !== null ? formatNumber(summary.impressions) : 'Unavailable'}
-                  </p>
-                </div>
-              </div>
-
-              {/* 4. Notification Clicks */}
-              <div className="flex flex-col justify-between rounded-[24px] border border-[#ECEEF5] bg-white p-5 shadow-[0_2px_14px_rgba(15,23,42,0.03)]">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1.5 text-xs font-medium text-[#5D657A]">
-                    <MousePointerClick className="h-4 w-4 text-[#16A34A]" /> Notification Clicks
+                    <MousePointerClick className="h-4 w-4 text-[#16A34A]" /> Clicked
                   </span>
                   <span className="rounded-full bg-[#EDFBF3] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#15803D]">
                     {formatPercent(summary.ctrPct)} CTR
@@ -658,20 +690,20 @@ function NotificationHistoryContent() {
                     {formatNumber(summary.uniqueClicks)}
                   </div>
                   <p className="mt-2 text-[11.5px] text-[#8E95A9]">
-                    Unique clicks ({formatNumber(summary.totalClicks)} total taps)
+                    Confirmed taps ({formatNumber(summary.totalClicks)} total)
                   </p>
                 </div>
               </div>
 
-              {/* 5. Delivered / Sent but Not Clicked */}
+              {/* 5. Not Clicked */}
               <div className="flex flex-col justify-between rounded-[24px] border border-[#ECEEF5] bg-white p-5 shadow-[0_2px_14px_rgba(15,23,42,0.03)]">
                 <div className="flex items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5 text-xs font-medium text-[#5D657A]">
                     <Clock className="h-4 w-4 text-[#B45309]" /> Not Clicked
                   </span>
-                  {summary.pendingNotifications > 0 && (
-                    <span className="rounded-full bg-[#FFF8EB] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#B45309]">
-                      {formatNumber(summary.pendingNotifications)} pending
+                  {summary.confirmedDelivered !== null && (
+                    <span className="rounded-full bg-[#F0F9FF] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#0369A1]">
+                      {formatNumber(summary.confirmedDelivered)} deliv.
                     </span>
                   )}
                 </div>
@@ -680,16 +712,16 @@ function NotificationHistoryContent() {
                     {formatNumber(summary.deliveredButNotClicked)}
                   </div>
                   <p className="mt-2 text-[11.5px] text-[#8E95A9]">
-                    Accepted recipients who haven&apos;t tapped yet
+                    Sent devices not clicked yet
                   </p>
                 </div>
               </div>
 
-              {/* 6. Failed to Send */}
+              {/* 6. Failed */}
               <div className="flex flex-col justify-between rounded-[24px] border border-[#ECEEF5] bg-white p-5 shadow-[0_2px_14px_rgba(15,23,42,0.03)]">
                 <div className="flex items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5 text-xs font-medium text-[#5D657A]">
-                    <AlertTriangle className="h-4 w-4 text-[#DC2626]" /> Failed to Send
+                    <AlertTriangle className="h-4 w-4 text-[#DC2626]" /> Failed
                   </span>
                   {summary.failedRetryable > 0 && (
                     <span className="rounded-full bg-[#FFF8EB] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#B45309]">
@@ -706,7 +738,7 @@ function NotificationHistoryContent() {
                     {formatNumber(summary.failedNotifications)}
                   </div>
                   <p className="mt-2 text-[11.5px] text-[#8E95A9]">
-                    {formatNumber(summary.failedPermanent)} invalid/uninstalled ·{' '}
+                    {formatNumber(summary.failedPermanent)} uninstalled ·{' '}
                     {formatNumber(summary.pendingNotifications)} pending
                   </p>
                 </div>
@@ -873,22 +905,24 @@ function NotificationHistoryContent() {
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F1F3F9] px-6 py-5">
               <div>
                 <h2 className="font-display text-base font-bold text-[#0E1117]">
-                  Campaign History ({formatNumber(data.pagination.total)})
+                  All Notifications ({formatNumber(data.pagination.total)})
                 </h2>
                 <p className="mt-0.5 text-xs text-[#8E95A9]">
-                  Every notification campaign with recipient counts, clicks, remaining recipients, and quick actions.
+                  Every notification sent across your games with sent, clicked, not clicked, and failed counts.
                 </p>
               </div>
-              <div className="flex items-center gap-2 text-xs text-[#5D657A]">
+              <Link
+                href={`/devices${gameId ? `?gameId=${gameId}` : ''}`}
+                className="flex items-center gap-2 rounded-full border border-[#ECEEF5] bg-[#FAFBFD] px-3 py-1.5 text-xs text-[#5D657A] transition-colors hover:border-[#D7DCF4] hover:text-[#0E1117]"
+              >
                 <Smartphone className="h-3.5 w-3.5 text-[#4F46E5]" />
                 <span>
-                  Reachable right now:{' '}
+                  All Devices:{' '}
                   <strong className="font-mono text-[#0E1117]">
-                    {formatNumber(audience.eligibleDevices)}
-                  </strong>{' '}
-                  devices
+                    {formatNumber(audience.totalRegisteredDevices)}
+                  </strong>
                 </span>
-              </div>
+              </Link>
             </div>
 
             {data.items.length === 0 ? (
@@ -914,11 +948,9 @@ function NotificationHistoryContent() {
                   <table className="w-full text-left text-sm">
                     <thead className="border-b border-[#F1F3F9] bg-[#FAFBFD] text-[11.5px] font-medium text-[#8E95A9]">
                       <tr>
-                        <th className="px-6 py-3.5 whitespace-nowrap">Campaign</th>
-                        <th className="px-3 py-3.5 whitespace-nowrap">Application</th>
-                        <th className="px-3 py-3.5 text-right whitespace-nowrap">Targeted</th>
+                        <th className="px-6 py-3.5 whitespace-nowrap">Notification</th>
+                        <th className="px-3 py-3.5 whitespace-nowrap">Game</th>
                         <th className="px-3 py-3.5 text-right whitespace-nowrap">Sent</th>
-                        <th className="px-3 py-3.5 text-right whitespace-nowrap">Delivered</th>
                         <th className="px-3 py-3.5 text-right whitespace-nowrap">Clicked</th>
                         <th className="px-3 py-3.5 text-right whitespace-nowrap">Not Clicked</th>
                         <th className="px-3 py-3.5 text-right whitespace-nowrap">Failed</th>
@@ -1001,12 +1033,7 @@ function NotificationHistoryContent() {
                               </div>
                             </td>
 
-                            {/* Targeted */}
-                            <td className="px-3 py-3.5 text-right font-mono text-xs text-[#5D657A] tabular-nums">
-                              {formatNumber(row.targetedRecipients)}
-                            </td>
-
-                            {/* Successfully Sent */}
+                            {/* Sent */}
                             <td
                               className="px-3 py-3.5 text-right font-mono text-xs font-semibold text-[#0E1117] tabular-nums"
                               title={`${formatNumber(row.acceptedCount)} accepted out of ${formatNumber(row.sentCount)} attempted`}
@@ -1014,21 +1041,7 @@ function NotificationHistoryContent() {
                               {formatNumber(row.acceptedCount)}
                             </td>
 
-                            {/* Confirmed Delivered */}
-                            <td className="px-3 py-3.5 text-right font-mono text-xs text-[#0369A1] tabular-nums">
-                              {row.confirmedDeliveredCount !== null ? (
-                                formatNumber(row.confirmedDeliveredCount)
-                              ) : (
-                                <span
-                                  className="text-[#9DA4B8]"
-                                  title="App receipt telemetry unavailable for this campaign"
-                                >
-                                  —
-                                </span>
-                              )}
-                            </td>
-
-                            {/* Unique Clicks */}
+                            {/* Clicked */}
                             <td className="px-3 py-3.5 text-right font-mono text-xs font-semibold text-[#15803D] tabular-nums">
                               {formatNumber(row.uniqueClickedCount)}
                             </td>

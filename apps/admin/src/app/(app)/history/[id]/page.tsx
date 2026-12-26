@@ -14,7 +14,8 @@ import {
   RefreshCw,
   RotateCcw,
   Send,
-  Users,
+  Smartphone,
+  WifiOff,
 } from 'lucide-react';
 import { useAuth } from '@/components/auth/AuthContext';
 import {
@@ -31,6 +32,7 @@ import {
   useToast,
 } from '@/components/ui/Primitives';
 import { ApiError, apiDownloadFile, apiFetch } from '@/lib/api-client';
+import { useAnalyticsRealtime } from '@/hooks/useAnalyticsRealtime';
 import { formatIstDateTime, formatNumber, formatPercent, humanStatusLabel } from '@/lib/format';
 import type { CampaignDetailResponse, DeliveryRowItem, PaginationMeta } from '@/lib/types';
 
@@ -113,13 +115,21 @@ export default function NotificationHistoryDetailPage() {
     void loadDetail();
   }, [loadDetail]);
 
+  const realtime = useAnalyticsRealtime({
+    enabled: autoRefresh,
+    gameId: '',
+    platform: '',
+    onUpdate: () => {
+      void loadDetail(true);
+    },
+  });
+
   const isInFlight = campaign?.status === 'QUEUED' || campaign?.status === 'PROCESSING';
   useEffect(() => {
-    if (!autoRefresh) return;
-    const ms = isInFlight ? 3000 : 15000;
+    if (!autoRefresh || !isInFlight) return;
     const timer = setInterval(() => {
       void loadDetail(true);
-    }, ms);
+    }, 3000);
     return () => clearInterval(timer);
   }, [autoRefresh, isInFlight, loadDetail]);
 
@@ -262,7 +272,7 @@ export default function NotificationHistoryDetailPage() {
     <div>
       <PageHeader
         title={campaign.name}
-        subtitle={`${humanStatusLabel(campaign.targetMode)} · Sent ${formatIstDateTime(campaign.submittedAt || campaign.createdAt)}${campaign.createdBy ? ` · By ${campaign.createdBy.fullName}` : ''}`}
+        subtitle={`Sent ${formatIstDateTime(campaign.submittedAt || campaign.createdAt)}${campaign.createdBy ? ` · By ${campaign.createdBy.fullName}` : ''}`}
         breadcrumbs={[
           { label: 'Overview', href: '/overview' },
           { label: 'Notification History', href: '/history' },
@@ -285,18 +295,28 @@ export default function NotificationHistoryDetailPage() {
             <button
               type="button"
               onClick={() => setAutoRefresh((prev) => !prev)}
-              className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors cursor-pointer ${
-                autoRefresh
+              className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors cursor-pointer ${
+                realtime.status === 'connected'
                   ? 'border-[#D3F4E0] bg-[#EDFBF3] text-[#15803D]'
-                  : 'border-[#ECEEF5] bg-white text-[#5D657A]'
+                  : realtime.status === 'paused'
+                    ? 'border-[#ECEEF5] bg-white text-[#5D657A]'
+                    : 'border-[#FDE8C0] bg-[#FFF8EB] text-[#B45309]'
               }`}
             >
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  autoRefresh ? 'animate-pulse bg-[#16A34A]' : 'bg-[#CBD1E0]'
-                }`}
-              />
-              {autoRefresh ? 'Live' : 'Paused'}
+              {realtime.status === 'paused' ? (
+                <WifiOff className="h-3.5 w-3.5" />
+              ) : (
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    realtime.status === 'connected' ? 'animate-pulse bg-[#16A34A]' : 'bg-[#D97706]'
+                  }`}
+                />
+              )}
+              {realtime.status === 'connected'
+                ? 'Live'
+                : realtime.status === 'paused'
+                  ? 'Paused'
+                  : 'Connecting...'}
             </button>
 
             <Button
@@ -343,18 +363,18 @@ export default function NotificationHistoryDetailPage() {
         }
       />
 
-      {/* 6-Card Campaign Performance KPI Strip */}
+      {/* 6 Simple Notification Detail KPI Cards */}
       <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
         <div className="flex flex-col justify-between rounded-[24px] border border-[#ECEEF5] bg-white p-5 shadow-[0_2px_14px_rgba(15,23,42,0.03)]">
           <span className="flex items-center gap-1.5 text-xs font-medium text-[#5D657A]">
-            <Users className="h-4 w-4 text-[#6366F1]" /> Targeted
+            <Smartphone className="h-4 w-4 text-[#6366F1]" /> Devices Attempted
           </span>
           <div className="mt-3.5">
             <div className="font-display text-[30px] leading-none font-semibold text-[#0E1117] tabular-nums">
-              {formatNumber(m.targetedRecipients)}
+              {formatNumber(m.submitted)}
             </div>
             <p className="mt-2 text-[11.5px] text-[#8E95A9]">
-              {formatNumber(campaign.targets.length)} application(s)
+              {formatNumber(campaign.targets.length)} game(s)
             </p>
           </div>
         </div>
@@ -362,7 +382,7 @@ export default function NotificationHistoryDetailPage() {
         <div className="flex flex-col justify-between rounded-[24px] border border-[#ECEEF5] bg-white p-5 shadow-[0_2px_14px_rgba(15,23,42,0.03)]">
           <div className="flex items-center justify-between gap-1">
             <span className="flex items-center gap-1.5 text-xs font-medium text-[#5D657A]">
-              <Send className="h-4 w-4 text-[#4F46E5]" /> Successfully Sent
+              <Send className="h-4 w-4 text-[#4F46E5]" /> Sent
             </span>
             <span className="rounded-full bg-[#EEF0FF] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#4F46E5]">
               {formatPercent(m.acceptanceRatePct)}
@@ -372,9 +392,7 @@ export default function NotificationHistoryDetailPage() {
             <div className="font-display text-[30px] leading-none font-semibold text-[#0E1117] tabular-nums">
               {formatNumber(m.successfullySent)}
             </div>
-            <p className="mt-2 text-[11.5px] text-[#8E95A9]">
-              Accepted out of {formatNumber(m.submitted)} sent
-            </p>
+            <p className="mt-2 text-[11.5px] text-[#8E95A9]">Accepted by Firebase</p>
           </div>
         </div>
 
@@ -568,13 +586,13 @@ export default function NotificationHistoryDetailPage() {
           </dl>
         </Card>
 
-        {/* Right: Target Audience Games */}
+        {/* Right: Games Included */}
         <Card className="lg:col-span-3">
           <h2 className="font-display text-base font-bold text-[#0E1117]">
-            Target Audience ({campaign.targets.length})
+            Games ({campaign.targets.length})
           </h2>
           <p className="mt-0.5 text-xs text-[#8E95A9]">
-            {humanStatusLabel(campaign.targetMode)}
+            Applications included in this notification
           </p>
           <div className="mt-4 max-h-72 space-y-2 overflow-y-auto pr-1">
             {campaign.targets.map((t) => (
@@ -588,7 +606,7 @@ export default function NotificationHistoryDetailPage() {
                     {t.game.name}
                   </p>
                   <p className="mt-0.5 truncate font-mono text-[10.5px] text-[#8E95A9]">
-                    Est. {formatNumber(t.estimatedInstallations)}
+                    {t.game.packageId}
                   </p>
                 </div>
                 <CircleActionIcon className="h-7 w-7 shrink-0" />

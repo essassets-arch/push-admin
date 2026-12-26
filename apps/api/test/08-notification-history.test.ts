@@ -35,6 +35,8 @@ describe('08 — Notification History, Remaining Users, Unique Clicks & CSV Expo
       expect(res.body.audience).toHaveProperty('totalRegisteredDevices');
       expect(res.body.audience).toHaveProperty('notificationEnabledDevices');
       expect(res.body.audience).toHaveProperty('eligibleDevices');
+      expect(res.body.downloads).toHaveProperty('totalDownloads');
+      expect(res.body.downloads).toHaveProperty('rangeStatus');
       expect(res.body.summary).toHaveProperty('totalTargetedRecipients');
       expect(res.body.summary).toHaveProperty('successfullySent');
       expect(res.body.summary).toHaveProperty('confirmedDelivered');

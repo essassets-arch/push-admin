@@ -1575,10 +1575,20 @@ export class AnalyticsService {
       ...(validGameId ? { gameId: validGameId } : {}),
     };
 
+    const fromDateStr = toIstDateString(range.from);
+    const toDateStr = toIstDateString(range.to);
+    const fromDateOnly = parseDateOnlyUtc(fromDateStr);
+    const toDateOnly = parseDateOnlyUtc(toDateStr);
+    const storeScopeWhere: Prisma.GameStoreDownloadWhereInput = {
+      ...(validGameId ? { gameId: validGameId } : {}),
+    };
+
     const [
       totalRegisteredDevices,
       notificationEnabledDevices,
       eligibleDevices,
+      storeRangeGroups,
+      storeAllTimeBounds,
       matchingCampaignAgg,
       matchingCampaignIdsRaw,
       pagedCampaigns,
@@ -1596,6 +1606,20 @@ export class AnalyticsService {
           permissionStatus: { not: PermissionStatus.DENIED },
           game: { targetingEnabled: true, deletedAt: null },
         },
+      }),
+      this.prisma.gameStoreDownload.groupBy({
+        by: ['platform'],
+        where: {
+          ...storeScopeWhere,
+          reportDate: { gte: fromDateOnly, lte: toDateOnly },
+        },
+        _sum: { downloads: true },
+        _count: { _all: true },
+      }),
+      this.prisma.gameStoreDownload.aggregate({
+        where: storeScopeWhere,
+        _max: { reportDate: true },
+        _count: { _all: true },
       }),
       this.prisma.notificationCampaign.aggregate({
         where,
@@ -1818,13 +1842,51 @@ export class AnalyticsService {
       };
     });
 
+    const hasAnyStoreRows = (storeAllTimeBounds._count._all ?? 0) > 0;
+    const latestStoreDate = storeAllTimeBounds._max.reportDate
+      ? storeAllTimeBounds._max.reportDate.toISOString().slice(0, 10)
+      : null;
+    let dlRows = 0;
+    let dlTotal = 0;
+    let dlAndroidRows = 0;
+    let dlAndroid = 0;
+    let dlIosRows = 0;
+    let dlIos = 0;
+    for (const r of storeRangeGroups) {
+      const s = r._sum.downloads ?? 0;
+      dlRows += r._count._all;
+      dlTotal += s;
+      if (r.platform === AppPlatform.ANDROID) {
+        dlAndroidRows += r._count._all;
+        dlAndroid += s;
+      } else {
+        dlIosRows += r._count._all;
+        dlIos += s;
+      }
+    }
+    let downloadsRangeStatus: 'AVAILABLE' | 'PENDING_STORE_REPORT' | 'NO_DATA_IN_RANGE' | 'NOT_CONNECTED';
+    let downloadsTotalValue: number | null;
+    if (!hasAnyStoreRows) {
+      downloadsRangeStatus = 'NOT_CONNECTED';
+      downloadsTotalValue = null;
+    } else if (dlRows > 0) {
+      downloadsRangeStatus = 'AVAILABLE';
+      downloadsTotalValue = dlTotal;
+    } else if (latestStoreDate && fromDateStr > latestStoreDate) {
+      downloadsRangeStatus = 'PENDING_STORE_REPORT';
+      downloadsTotalValue = null;
+    } else {
+      downloadsRangeStatus = 'NO_DATA_IN_RANGE';
+      downloadsTotalValue = 0;
+    }
+
     return {
       range: {
         preset: range.preset,
         from: range.from.toISOString(),
         to: range.to.toISOString(),
-        fromDate: toIstDateString(range.from),
-        toDate: toIstDateString(range.to),
+        fromDate: fromDateStr,
+        toDate: toDateStr,
         displayTimezone: ADMIN_DEFAULT_TIMEZONE,
       },
       filters: {
@@ -1837,6 +1899,13 @@ export class AnalyticsService {
         totalRegisteredDevices,
         notificationEnabledDevices,
         eligibleDevices,
+      },
+      downloads: {
+        totalDownloads: downloadsTotalValue,
+        androidDownloads: dlAndroidRows > 0 ? dlAndroid : null,
+        iosDownloads: dlIosRows > 0 ? dlIos : null,
+        rangeStatus: downloadsRangeStatus,
+        latestAvailableDate: latestStoreDate,
       },
       summary: {
         totalCampaigns: total,

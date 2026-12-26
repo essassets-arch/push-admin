@@ -338,6 +338,13 @@ export interface NotificationHistoryResponse {
     notificationEnabledDevices: number;
     eligibleDevices: number;
   };
+  downloads?: {
+    totalDownloads: number | null;
+    androidDownloads: number | null;
+    iosDownloads: number | null;
+    rangeStatus: 'AVAILABLE' | 'PENDING_STORE_REPORT' | 'NO_DATA_IN_RANGE' | 'NOT_CONNECTED';
+    latestAvailableDate: string | null;
+  };
   summary: {
     totalCampaigns: number;
     totalTargetedRecipients: number;
