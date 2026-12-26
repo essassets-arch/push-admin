@@ -45,6 +45,15 @@ All 10 games below are **already registered in Firebase Console** (`29 / 30` app
 
 ## Step 1 — One-Time Apple Developer APNs Auth Key (`.p8`) Setup
 
+> **Status (`2026-12-26`):**
+> - **Apple Developer Team:** `EMPEROR SMART SOLUTIONS` — **Team ID:** `TK76923XQR` (updated live across all 10 iOS apps in Admin Panel)
+> - **APNs Auth Key Created:** `ESS Multi Game APNs Push Key` (`Sandbox & Production`, `Team Scoped — All Topics`) — **Key ID:** `6MPV9585D6`
+> - **Vault Backup Path:** `C:\Users\SYSTEM3\.ess-vault\push-firebase\apple-apns\AuthKey_6MPV9585D6.p8` (never commit to Git or place in Unity)
+> - **Firebase App Check (`App Attest`):** **10 / 10 iOS apps REGISTERED & VERIFIED** (`Team ID: TK76923XQR`, TTL `1 hour`)
+> - **Firebase Cloud Messaging APNs `.p8` Upload:**
+>   - `Carrom Clash (iOS)` **Production APNs Auth Key:** **ACTIVE & VERIFIED** (`6MPV9585D6` / `TK76923XQR`).
+>   - Note: Firebase stores APNs `.p8` keys **per iOS app and per environment** (`Production` for App Store + TestFlight, `Development` for Xcode USB debug). Upload the exact same `AuthKey_6MPV9585D6.p8` (`Key ID: 6MPV9585D6`, `Team ID: TK76923XQR`) to each remaining iOS app tab under `Cloud Messaging → Apple app configuration`.
+
 One Apple APNs Auth Key covers **ALL iOS games** in your Apple Developer Team (no annual certificate renewal required):
 
 1. Sign in to **Apple Developer Portal** → **Certificates, Identifiers & Profiles** → **Keys**.
