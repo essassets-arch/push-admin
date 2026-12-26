@@ -417,7 +417,7 @@ export default function AdminsAndSettingsPage() {
       {activeTab === 'activity' && (
         <div className="space-y-4">
           <Card padding="p-4">
-            <div className="relative max-w-md">
+            <div className="relative w-full max-w-xl">
               <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#8E95A9]" />
               <input
                 value={logSearch}

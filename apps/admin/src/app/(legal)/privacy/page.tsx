@@ -4,8 +4,8 @@ import { ArrowLeft, ShieldCheck } from 'lucide-react';
 
 export default function PrivacyPolicyPage() {
   return (
-    <div className="ess-pearl-glow min-h-screen px-4 py-12 sm:px-6">
-      <div className="mx-auto max-w-3xl rounded-[28px] border border-[#ECEEF5] bg-white p-8 shadow-[0_14px_40px_rgba(15,23,42,0.05)] sm:p-10">
+    <div className="ess-pearl-glow min-h-screen px-4 py-8 sm:px-6 lg:px-10">
+      <div className="w-full rounded-[28px] border border-[#ECEEF5] bg-white p-8 shadow-[0_14px_40px_rgba(15,23,42,0.05)] sm:p-10">
         <Link
           href="/overview"
           className="mb-7 inline-flex items-center gap-1.5 rounded-full border border-[#ECEEF5] bg-[#FAFBFD] px-3.5 py-1.5 text-xs font-semibold text-[#0E1117] transition-colors hover:border-[#111318] hover:bg-[#111318] hover:text-white"

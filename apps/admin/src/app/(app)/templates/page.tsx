@@ -287,7 +287,7 @@ export default function TemplatesPage() {
       ) : (
         <div className="space-y-5">
           {/* Pillio Medication-Grid Inspired Template Cards */}
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 2xl:grid-cols-3">
             {items.map((tpl) => {
               const typeKey =
                 tpl.notificationType ||

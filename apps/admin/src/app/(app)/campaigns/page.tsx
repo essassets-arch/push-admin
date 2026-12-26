@@ -252,7 +252,7 @@ function CampaignsContent() {
                           {humanStatusLabel(c.notificationType || 'TEXT')}
                         </span>
                       </div>
-                      <p className="mt-0.5 max-w-xs truncate text-xs text-[#8E95A9]">{c.title}</p>
+                      <p className="mt-0.5 max-w-md truncate text-xs text-[#8E95A9] xl:max-w-lg">{c.title}</p>
                     </td>
                     <td className="px-4 py-4">
                       <div className="flex flex-wrap gap-1.5">

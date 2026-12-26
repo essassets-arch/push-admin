@@ -425,7 +425,7 @@ export default function CampaignDetailPage() {
                         {d.errorCode ? (
                           <div>
                             <p className="font-mono font-semibold text-[#DC2626]">{d.errorCode}</p>
-                            <p className="max-w-xs truncate text-[#8E95A9]">{d.errorMessage}</p>
+                            <p className="max-w-md truncate text-[#8E95A9] xl:max-w-lg">{d.errorMessage}</p>
                           </div>
                         ) : (
                           <span className="font-mono text-[11px] text-[#15803D]">

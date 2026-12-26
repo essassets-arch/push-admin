@@ -360,7 +360,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 pt-2 pb-10 sm:px-6 lg:px-8">
+        <main className="w-full flex-1 px-4 pt-2 pb-10 sm:px-6 lg:px-8">
           {children}
         </main>
       </div>

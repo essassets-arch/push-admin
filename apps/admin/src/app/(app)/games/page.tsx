@@ -326,7 +326,7 @@ export default function GamesPage() {
               <tbody className="divide-y divide-[#F1F3F9]">
                 {items.map((g) => (
                   <tr key={g.id} className="group transition-colors hover:bg-[#F8F9FC]">
-                    <td className="max-w-[270px] px-6 py-4">
+                    <td className="max-w-[380px] px-6 py-4">
                       <Link
                         href={`/games/${g.id}`}
                         className="block truncate font-semibold text-[#0E1117] transition-colors hover:text-[#4F46E5]"
@@ -336,7 +336,7 @@ export default function GamesPage() {
                       </Link>
                       <div className="mt-0.5 flex items-center gap-1.5">
                         <span
-                          className="max-w-[205px] truncate font-mono text-xs text-[#8E95A9]"
+                          className="max-w-[310px] truncate font-mono text-xs text-[#8E95A9]"
                           title={g.packageId}
                         >
                           {g.packageId}
@@ -346,7 +346,7 @@ export default function GamesPage() {
                         </span>
                       </div>
                     </td>
-                    <td className="max-w-[210px] px-4 py-4">
+                    <td className="max-w-[290px] px-4 py-4">
                       {g.firebaseAppId ? (
                         <div>
                           <p

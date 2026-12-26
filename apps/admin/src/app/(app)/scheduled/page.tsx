@@ -209,7 +209,7 @@ export default function ScheduledPage() {
                       >
                         {item.campaign.name}
                       </Link>
-                      <p className="mt-0.5 max-w-xs truncate text-xs text-[#8E95A9]">
+                      <p className="mt-0.5 max-w-md truncate text-xs text-[#8E95A9] xl:max-w-lg">
                         {item.campaign.title} · Est. {formatNumber(item.campaign.estimatedTargetCount)}
                       </p>
                     </td>
