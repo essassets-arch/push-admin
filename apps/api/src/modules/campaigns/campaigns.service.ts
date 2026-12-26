@@ -551,6 +551,8 @@ export class CampaignsService {
             select: {
               id: true,
               installationUuid: true,
+              platform: true,
+              deviceModel: true,
               appVersion: true,
               fcmTokenMasked: true, // NEVER raw fcmToken!
               tokenStatus: true,

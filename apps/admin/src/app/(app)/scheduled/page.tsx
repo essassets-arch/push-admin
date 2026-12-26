@@ -99,11 +99,21 @@ export default function ScheduledPage() {
       pushToast({ type: 'success', title: 'Scheduled campaign cancelled' });
       await loadSchedules();
     } catch (err) {
-      pushToast({
-        type: 'error',
-        title: 'Cancel failed',
-        message: err instanceof ApiError ? err.message : 'Could not cancel schedule.',
-      });
+      if (err instanceof ApiError && err.statusCode === 409) {
+        setCancelItem(null);
+        await loadSchedules();
+        pushToast({
+          type: 'info',
+          title: 'Schedule already executed',
+          message: 'This scheduled campaign has already run. The list has been refreshed.',
+        });
+      } else {
+        pushToast({
+          type: 'error',
+          title: 'Cancel failed',
+          message: err instanceof ApiError ? err.message : 'Could not cancel schedule.',
+        });
+      }
     } finally {
       setSaving(false);
     }

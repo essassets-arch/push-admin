@@ -251,7 +251,7 @@ export interface CampaignDetailResponse extends CampaignListItem {
 export interface DeliveryRowItem {
   id: string;
   deliveryKey: string;
-  deliveryChannel: 'TOKEN' | 'TOPIC';
+  deliveryChannel: 'TOKEN' | 'FID' | 'TOPIC';
   topicName: string | null;
   fcmMessageId: string | null;
   status: string;
@@ -265,6 +265,8 @@ export interface DeliveryRowItem {
   installation: {
     id: string;
     installationUuid: string;
+    platform?: 'ANDROID' | 'IOS';
+    deviceModel?: string | null;
     appVersion: string;
     fcmTokenMasked: string;
     tokenStatus: string;

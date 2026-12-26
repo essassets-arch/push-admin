@@ -57,31 +57,49 @@ function CampaignsContent() {
     return () => clearTimeout(t);
   }, [search]);
 
-  const loadCampaigns = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const qs = new URLSearchParams({ page: String(page), limit: '25' });
-      if (debouncedSearch.trim()) qs.set('search', debouncedSearch.trim());
-      if (status) qs.set('status', status);
-      if (notificationType) qs.set('notificationType', notificationType);
-      if (targetMode) qs.set('targetMode', targetMode);
-      if (gameId) qs.set('gameId', gameId);
-      const res = await apiFetch<{ items: CampaignListItem[]; pagination: PaginationMeta }>(
-        `/campaigns?${qs.toString()}`,
-      );
-      setItems(res.items);
-      setPagination(res.pagination);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load campaign history.');
-    } finally {
-      setLoading(false);
-    }
-  }, [page, debouncedSearch, status, notificationType, targetMode, gameId]);
+  const loadCampaigns = useCallback(
+    async (silent = false) => {
+      if (!silent) {
+        setLoading(true);
+        setError(null);
+      }
+      try {
+        const qs = new URLSearchParams({ page: String(page), limit: '25' });
+        if (debouncedSearch.trim()) qs.set('search', debouncedSearch.trim());
+        if (status) qs.set('status', status);
+        if (notificationType) qs.set('notificationType', notificationType);
+        if (targetMode) qs.set('targetMode', targetMode);
+        if (gameId) qs.set('gameId', gameId);
+        const res = await apiFetch<{ items: CampaignListItem[]; pagination: PaginationMeta }>(
+          `/campaigns?${qs.toString()}`,
+        );
+        setItems(res.items);
+        setPagination(res.pagination);
+      } catch (err) {
+        if (!silent) {
+          setError(err instanceof Error ? err.message : 'Unable to load campaign history.');
+        }
+      } finally {
+        if (!silent) {
+          setLoading(false);
+        }
+      }
+    },
+    [page, debouncedSearch, status, notificationType, targetMode, gameId],
+  );
 
   useEffect(() => {
     void loadCampaigns();
   }, [loadCampaigns]);
+
+  const hasInFlight = items.some((c) => c.status === 'QUEUED' || c.status === 'PROCESSING');
+  useEffect(() => {
+    if (!hasInFlight) return;
+    const timer = setInterval(() => {
+      void loadCampaigns(true);
+    }, 3500);
+    return () => clearInterval(timer);
+  }, [hasInFlight, loadCampaigns]);
 
   return (
     <div>

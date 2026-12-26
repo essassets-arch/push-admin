@@ -8,6 +8,7 @@ import {
   Ban,
   CheckCircle2,
   MousePointerClick,
+  RefreshCw,
   RotateCcw,
   Send,
 } from 'lucide-react';
@@ -51,31 +52,50 @@ export default function CampaignDetailPage() {
   const [confirmRetry, setConfirmRetry] = useState(false);
   const [acting, setActing] = useState(false);
 
-  const loadCampaign = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [cRes, dRes] = await Promise.all([
-        apiFetch<CampaignDetailResponse>(`/campaigns/${params.id}`),
-        apiFetch<{ items: DeliveryRowItem[]; pagination: PaginationMeta }>(
-          `/campaigns/${params.id}/deliveries?page=${delPage}&limit=25${
-            delStatusFilter ? `&status=${delStatusFilter}` : ''
-          }`,
-        ),
-      ]);
-      setCampaign(cRes);
-      setDeliveries(dRes.items);
-      setDelPagination(dRes.pagination);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load campaign details.');
-    } finally {
-      setLoading(false);
-    }
-  }, [params.id, delPage, delStatusFilter]);
+  const loadCampaign = useCallback(
+    async (silent = false) => {
+      if (!silent) {
+        setLoading(true);
+        setError(null);
+      }
+      try {
+        const [cRes, dRes] = await Promise.all([
+          apiFetch<CampaignDetailResponse>(`/campaigns/${params.id}`),
+          apiFetch<{ items: DeliveryRowItem[]; pagination: PaginationMeta }>(
+            `/campaigns/${params.id}/deliveries?page=${delPage}&limit=25${
+              delStatusFilter ? `&status=${delStatusFilter}` : ''
+            }`,
+          ),
+        ]);
+        setCampaign(cRes);
+        setDeliveries(dRes.items);
+        setDelPagination(dRes.pagination);
+      } catch (err) {
+        if (!silent) {
+          setError(err instanceof Error ? err.message : 'Unable to load campaign details.');
+        }
+      } finally {
+        if (!silent) {
+          setLoading(false);
+        }
+      }
+    },
+    [params.id, delPage, delStatusFilter],
+  );
 
   useEffect(() => {
     void loadCampaign();
   }, [loadCampaign]);
+
+  // Live auto-refresh every 2.5s while the campaign is Queued or Sending so Completed state updates immediately
+  const isInFlight = campaign?.status === 'QUEUED' || campaign?.status === 'PROCESSING';
+  useEffect(() => {
+    if (!isInFlight) return;
+    const timer = setInterval(() => {
+      void loadCampaign(true);
+    }, 2500);
+    return () => clearInterval(timer);
+  }, [isInFlight, loadCampaign]);
 
   const handleCancel = async () => {
     setActing(true);
@@ -83,13 +103,23 @@ export default function CampaignDetailPage() {
       await apiFetch(`/campaigns/${params.id}/cancel`, { method: 'POST' });
       setConfirmCancel(false);
       pushToast({ type: 'success', title: 'Campaign cancelled' });
-      await loadCampaign();
+      await loadCampaign(true);
     } catch (err) {
-      pushToast({
-        type: 'error',
-        title: 'Cancel failed',
-        message: err instanceof ApiError ? err.message : 'Unable to cancel campaign.',
-      });
+      if (err instanceof ApiError && err.statusCode === 409) {
+        setConfirmCancel(false);
+        await loadCampaign(true);
+        pushToast({
+          type: 'info',
+          title: 'Campaign already finished',
+          message: 'This campaign completed sending before cancel was requested. Status has been refreshed.',
+        });
+      } else {
+        pushToast({
+          type: 'error',
+          title: 'Cancel failed',
+          message: err instanceof ApiError ? err.message : 'Unable to cancel campaign.',
+        });
+      }
     } finally {
       setActing(false);
     }
@@ -145,6 +175,9 @@ export default function CampaignDetailPage() {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <StatusBadge status={campaign.status} />
+            <Button variant="secondary" size="sm" onClick={() => void loadCampaign(true)}>
+              <RefreshCw className={`h-3.5 w-3.5 ${isInFlight ? 'animate-spin' : ''}`} /> Refresh
+            </Button>
             {canRetry && (
               <Button size="sm" onClick={() => setConfirmRetry(true)}>
                 <RotateCcw className="h-3.5 w-3.5" /> Safe Retry Failed
@@ -324,11 +357,26 @@ export default function CampaignDetailPage() {
                   {deliveries.map((d) => (
                     <tr key={d.id} className="hover:bg-[#FAFBFD]">
                       <td className="px-5 py-3">
-                        <p className="font-semibold text-[#0F172A]">{d.game.name}</p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="font-semibold text-[#0F172A]">{d.game.name}</p>
+                          {d.installation?.platform && (
+                            <span
+                              className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                                d.installation.platform === 'IOS'
+                                  ? 'bg-[#EEF2FF] text-[#4338CA]'
+                                  : 'bg-[#ECFDF5] text-[#15803D]'
+                              }`}
+                            >
+                              {d.installation.platform === 'IOS' ? 'iOS' : 'Android'}
+                            </span>
+                          )}
+                        </div>
                         <p className="font-mono text-[11px] text-[#64748B]">
                           {d.deliveryChannel === 'TOPIC'
                             ? `Topic: ${d.topicName}`
-                            : d.installation?.fcmTokenMasked || 'Device'}
+                            : [d.installation?.deviceModel, d.installation?.fcmTokenMasked || 'Device']
+                                .filter(Boolean)
+                                .join(' · ')}
                         </p>
                       </td>
                       <td className="px-4 py-3">
