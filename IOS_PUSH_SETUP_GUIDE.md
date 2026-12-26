@@ -22,6 +22,27 @@ Every ESS game supports **both Android and iOS** inside the **same Firebase proj
 
 ---
 
+## Registered iOS Apps in `ESS-MULTIGAME-NOTIFICATIONS` (10 Linked Live + 1 Spark Slot Open)
+
+All 10 games below are **already registered in Firebase Console** (`29 / 30` apps on Spark `$0/mo` plan), **verified & backed up** under `C:\Users\SYSTEM3\.ess-vault\push-firebase\per-game-ios\<slug>\GoogleService-Info.plist`, and **already linked live** in `https://push.emperorsmartsolutions.com/games`:
+
+| # | Game | Vault Folder (`per-game-ios/<slug>`) | Apple Bundle ID | Firebase iOS App ID (`GOOGLE_APP_ID`) | `GoogleService-Info.plist` SHA-256 |
+| :-: | :--- | :--- | :--- | :--- | :--- |
+| 1 | **Carrom Clash** | `carrom_clash` | `com.emperorsmartsolutions.carromclash` | `1:403886749307:ios:cbd7e265a15a3f1196d4de` | `16ffe9d2f9c14554f46f7f0c3614feec8e763a57bbb83617ed334f9555838901` |
+| 2 | **Neon Ball Runner 3D** | `neon_ball_runner` | `com.emperorsmartsolutions.neonballrunner` | `1:403886749307:ios:82a23b6eeee4a70096d4de` | `458c71e40e4fcdda7d64b6837d97897560dd6a8e189ab97ccb0a919e6b767a72` |
+| 3 | **Fruit Slash** | `fruit_slash` | `com.emperorsmartsolutions.fruitslash` | `1:403886749307:ios:43a1e22320609e1196d4de` | `8ade3be572707e1092cb99cc78175cf9469ce1c47e0e4919762a7d473717620b` |
+| 4 | **Obsidrop: Tower Smash 3D** | `obsidrop` | `com.obsidrop.game` | `1:403886749307:ios:354eb4b98011727e96d4de` | `de93b9465db8db47f0c02699f59eeb5a60e1ba7c8270561b7eca80bd47a06ab3` |
+| 5 | **FLIPORA - Classic Card Game** | `flipora` | `com.aviralshukla.flipora` | `1:403886749307:ios:8eed1e9392ee39a796d4de` | `3798e73ccbe4347c5cba0ef8989803761d8a43b779952539326c98bc2beb9dc8` |
+| 6 | **InkClash: Nonogram Duel** | `inkclash` | `com.emperorsmartsolutions.nonogramduelstudio` | `1:403886749307:ios:72094e9038d8117296d4de` | `8a3dbc871ff8c8087eb4f0501a65083b9081578274cc4a0d537e52a2a4ea6669` |
+| 7 | **Tic Tac Toe** | `tic_tac_toe` | `com.emperorsmartsolutions.com.tictalctoe` | `1:403886749307:ios:deb467b2ad505a8496d4de` | `1c7769456edf2d70af5ac73591e77e2d612fe64471022a39fc55c948fc013c05` |
+| 8 | **Chess Arena** | `chess_arena` | `com.emperorsmartsolutions.com` | `1:403886749307:ios:30fd7c49bc9451b696d4de` | `bae8cbafe82ad947d572fbdf63ffe546146e8e5156aa886ac0bc6a4ebf947e82` |
+| 9 | **Smack Sprint** | `smack_sprint` | `com.smacksprint.runner` | `1:403886749307:ios:cdc116fe19e96eef96d4de` | `b6ed72e5ba3ab1ed41fe89eb820c305a708dceb1ccb3587f3ab91b220b47e916` |
+| 10 | **Twist & Timber** | `twist_and_timber` | `com.emperorsmartsolution.com` | `1:403886749307:ios:917fb3e0f6181d6b96d4de` | `b3bf591a4717b195204f2e291e7fcda94aea8581cb52d54519f4f897c0a93353` |
+
+> **Note on Game #11 (`Block Grid Zen`):** Apple strictly forbids underscores (`_`) in iOS Bundle IDs, so Firebase blocked `com.emperorsmartsolutions.block_grid_zen_offline`. Your final **30th Spark app slot** is open — as soon as you choose its App Store Connect Bundle ID (for example `com.emperorsmartsolutions.block-grid-zen-offline` or `com.emperorsmartsolutions.blockgridzen`), register it in Firebase Console, set `ExpectedIosBundleId` in `ESSNotificationSettings.asset`, and click **Link iOS App** on `Block Grid Zen` in the Admin Panel.
+
+---
+
 ## Step 1 — One-Time Apple Developer APNs Auth Key (`.p8`) Setup
 
 One Apple APNs Auth Key covers **ALL iOS games** in your Apple Developer Team (no annual certificate renewal required):
