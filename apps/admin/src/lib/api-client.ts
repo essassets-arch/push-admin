@@ -168,3 +168,48 @@ export async function apiUploadNotificationImage(
 
   return data as UploadedImageResponse;
 }
+
+export async function apiDownloadFile(
+  path: string,
+  fallbackFilename: string,
+  skipAuthRetry = false,
+): Promise<string> {
+  const normalizedPath = path.startsWith('/api/v1')
+    ? path
+    : `/api/v1${path.startsWith('/') ? path : `/${path}`}`;
+
+  const res = await fetch(normalizedPath, {
+    method: 'GET',
+    credentials: 'include',
+  });
+
+  if (res.status === 401 && !skipAuthRetry) {
+    const refreshed = await attemptSessionRefresh();
+    if (refreshed) {
+      return apiDownloadFile(path, fallbackFilename, true);
+    }
+    if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
+      window.location.href = `/login?next=${encodeURIComponent(window.location.pathname)}`;
+    }
+  }
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new ApiError(res.status, 'EXPORT_FAILED', text || `Export failed (${res.status}).`);
+  }
+
+  const disposition = res.headers.get('content-disposition') || '';
+  const match = disposition.match(/filename="?([^"]+)"?/i);
+  const filename = match?.[1] || fallbackFilename;
+
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return filename;
+}

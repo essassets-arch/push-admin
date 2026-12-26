@@ -1,6 +1,7 @@
 'use client';
 
 import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   AlertTriangle,
@@ -8,9 +9,12 @@ import {
   Bell,
   CalendarClock,
   CheckCircle2,
+  Copy,
   ExternalLink,
+  Eye,
   FileText,
   FlaskConical,
+  History,
   Image as ImageIcon,
   Layers,
   Link2,
@@ -44,13 +48,17 @@ import { optimizeNotificationImageForMobile } from '@/lib/image-optimize';
 import {
   formatIstDateTime,
   formatNumber,
+  formatPercent,
   formatUtcDateTime,
   humanStatusLabel,
   languageLabel,
 } from '@/lib/format';
 import type {
+  CampaignDetailResponse,
   GameListItem,
   InstallationItem,
+  NotificationHistoryItem,
+  NotificationHistoryResponse,
   NotificationType,
   TargetEstimateResponse,
   TemplateItem,
@@ -122,10 +130,13 @@ function SendComposerContent() {
 
   const preselectedGameId = searchParams.get('gameId');
   const preselectedTemplateId = searchParams.get('templateId');
+  const duplicateFromId = searchParams.get('duplicateFrom');
 
   // Catalog data
   const [games, setGames] = useState<GameListItem[]>([]);
   const [templates, setTemplates] = useState<TemplateItem[]>([]);
+  const [recentHistory, setRecentHistory] = useState<NotificationHistoryItem[]>([]);
+  const [recentHistoryTotal, setRecentHistoryTotal] = useState(0);
   const [loadingCatalog, setLoadingCatalog] = useState(true);
 
   // Target state
@@ -198,6 +209,71 @@ function SendComposerContent() {
   const [selectedTestDeviceId, setSelectedTestDeviceId] = useState('');
   const [sendingTest, setSendingTest] = useState(false);
 
+  const loadRecentHistory = useCallback(() => {
+    apiFetch<NotificationHistoryResponse>('/analytics/history?preset=all&page=1&limit=5')
+      .then((res) => {
+        setRecentHistory(res.items || []);
+        setRecentHistoryTotal(res.pagination?.total ?? 0);
+      })
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    loadRecentHistory();
+  }, [loadRecentHistory]);
+
+  const applyDuplicateCampaign = useCallback(
+    async (campaignId: string, eligibleList: GameListItem[]) => {
+      try {
+        const src = await apiFetch<CampaignDetailResponse>(`/campaigns/${campaignId}`);
+        const nextType: NotificationType =
+          src.notificationType ||
+          (src.imageUrl && (src.clickUrl || src.deepLink)
+            ? 'IMAGE_URL'
+            : src.imageUrl
+              ? 'IMAGE'
+              : 'TEXT');
+        setNotificationType(nextType);
+        setCampaignName(`${src.name} (Copy)`);
+        setTitle(src.title || '');
+        setBody(src.body || '');
+        setImageUrl(src.imageUrl || '');
+        setClickUrl(src.clickUrl || src.deepLink || '');
+        setCategory(src.category || 'general');
+        setLanguage(src.language || 'en');
+        setPriority(src.priority === 'NORMAL' ? 'NORMAL' : 'HIGH');
+        if (src.customDataJson && typeof src.customDataJson === 'object') {
+          setCustomDataPairs(
+            Object.entries(src.customDataJson).map(([k, v]) => ({ key: k, value: String(v) })),
+          );
+        }
+        const eligibleIds = new Set(eligibleList.map((g) => g.id));
+        const targetIds = src.targets.map((t) => t.game.id).filter((id) => eligibleIds.has(id));
+        if (src.targetMode === 'ALL_GAMES') {
+          setTargetMode('ALL_GAMES');
+        } else if (targetIds.length > 1) {
+          setTargetMode('SELECTED_GAMES');
+          setSelectedGameIds(targetIds);
+        } else if (targetIds.length === 1) {
+          setTargetMode('SINGLE_GAME');
+          setSelectedGameIds(targetIds);
+        }
+        pushToast({
+          type: 'info',
+          title: 'Campaign duplicated',
+          message: `Loaded content from "${src.name}". Review and send when ready.`,
+        });
+      } catch {
+        pushToast({
+          type: 'error',
+          title: 'Could not duplicate campaign',
+          message: 'Unable to load the selected campaign.',
+        });
+      }
+    },
+    [pushToast],
+  );
+
   useEffect(() => {
     Promise.all([
       apiFetch<{ items: GameListItem[] }>('/games?limit=100'),
@@ -207,6 +283,10 @@ function SendComposerContent() {
         setGames(gRes.items);
         setTemplates(tRes.items);
         const eligible = gRes.items.filter((g) => g.targetingEnabled);
+        if (duplicateFromId) {
+          void applyDuplicateCampaign(duplicateFromId, eligible);
+          return;
+        }
         if (preselectedGameId && eligible.some((g) => g.id === preselectedGameId)) {
           setTargetMode('SINGLE_GAME');
           setSelectedGameIds([preselectedGameId]);
@@ -231,7 +311,7 @@ function SendComposerContent() {
         pushToast({ type: 'error', title: 'Load error', message: 'Could not load games or templates.' });
       })
       .finally(() => setLoadingCatalog(false));
-  }, [preselectedGameId, preselectedTemplateId, pushToast]);
+  }, [preselectedGameId, preselectedTemplateId, duplicateFromId, applyDuplicateCampaign, pushToast]);
 
   const eligibleGames = useMemo(() => games.filter((g) => g.targetingEnabled), [games]);
   const eligibleGameIdSet = useMemo(() => new Set(eligibleGames.map((g) => g.id)), [eligibleGames]);
@@ -730,6 +810,19 @@ function SendComposerContent() {
         title="Send Notification"
         subtitle="Send Normal Text, Image, or Image + Clickable URL notifications to one game, multiple games, specific users, or all eligible games."
         breadcrumbs={[{ label: 'Overview', href: '/overview' }, { label: 'Send Notification' }]}
+        actions={
+          <Link href="/history">
+            <Button variant="secondary" size="sm">
+              <History className="h-3.5 w-3.5" />
+              Notification History
+              {recentHistoryTotal > 0 && (
+                <span className="rounded-full bg-[#EEF0FF] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#4F46E5]">
+                  {formatNumber(recentHistoryTotal)}
+                </span>
+              )}
+            </Button>
+          </Link>
+        }
       />
 
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
@@ -1930,6 +2023,125 @@ function SendComposerContent() {
           </div>
         </div>
       </Modal>
+
+      {/* Recent Notification History Snapshot directly on /send */}
+      {recentHistory.length > 0 && (
+        <Card padding="p-0" className="mt-8 overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F1F3F9] px-6 py-4">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#EEF0FF] text-[#4F46E5]">
+                <History className="h-4 w-4" />
+              </span>
+              <div>
+                <h2 className="font-display text-base font-bold text-[#0E1117]">
+                  Recent Notification History
+                </h2>
+                <p className="text-xs text-[#8E95A9]">
+                  Latest campaigns sent across your applications — click Details for full analytics or Duplicate to reuse.
+                </p>
+              </div>
+            </div>
+            <Link
+              href="/history"
+              className="inline-flex items-center gap-1 rounded-full border border-[#ECEEF5] bg-[#FAFBFD] px-3.5 py-1.5 text-xs font-semibold text-[#0E1117] transition-colors hover:border-[#111318] hover:bg-[#111318] hover:text-white"
+            >
+              View Full History ({formatNumber(recentHistoryTotal)})
+              <ArrowUpRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-[#F1F3F9] bg-[#FAFBFD] text-[11.5px] font-medium text-[#8E95A9]">
+                <tr>
+                  <th className="px-6 py-3">Campaign</th>
+                  <th className="px-3 py-3">Application</th>
+                  <th className="px-3 py-3 text-right whitespace-nowrap">Sent</th>
+                  <th className="px-3 py-3 text-right whitespace-nowrap">Clicked</th>
+                  <th className="px-3 py-3 text-right whitespace-nowrap">Not Clicked</th>
+                  <th className="px-3 py-3 text-right whitespace-nowrap">Failed</th>
+                  <th className="px-3 py-3 text-right whitespace-nowrap">CTR</th>
+                  <th className="px-3 py-3">Status</th>
+                  <th className="px-3 py-3 text-right whitespace-nowrap">Sent At (IST)</th>
+                  <th className="px-6 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#F1F3F9]">
+                {recentHistory.map((row) => (
+                  <tr key={row.id} className="transition-colors hover:bg-[#F8F9FC]">
+                    <td className="px-6 py-3">
+                      <Link
+                        href={`/history/${row.id}`}
+                        className="font-semibold text-[#0E1117] hover:text-[#4F46E5]"
+                      >
+                        {row.name}
+                      </Link>
+                      <p className="max-w-xs truncate text-xs text-[#8E95A9]">{row.title}</p>
+                    </td>
+                    <td className="px-3 py-3">
+                      <div className="flex flex-wrap gap-1">
+                        {row.targetGames.slice(0, 2).map((g) => (
+                          <span
+                            key={g.id}
+                            className="rounded-full bg-[#F4F5FA] px-2.5 py-0.5 text-[11px] font-medium text-[#5D657A]"
+                          >
+                            {g.name}
+                          </span>
+                        ))}
+                        {row.targetGames.length > 2 && (
+                          <span className="rounded-full bg-[#EEF0FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#4F46E5]">
+                            +{row.targetGames.length - 2}
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="px-3 py-3 text-right font-mono text-xs font-semibold text-[#0E1117] tabular-nums">
+                      {formatNumber(row.acceptedCount)}
+                    </td>
+                    <td className="px-3 py-3 text-right font-mono text-xs font-semibold text-[#15803D] tabular-nums">
+                      {formatNumber(row.uniqueClickedCount)}
+                    </td>
+                    <td className="px-3 py-3 text-right font-mono text-xs text-[#5D657A] tabular-nums">
+                      {formatNumber(row.notClickedCount)}
+                    </td>
+                    <td className="px-3 py-3 text-right font-mono text-xs tabular-nums">
+                      <span className={row.failedCount > 0 ? 'font-semibold text-[#DC2626]' : 'text-[#9DA4B8]'}>
+                        {formatNumber(row.failedCount)}
+                      </span>
+                    </td>
+                    <td className="px-3 py-3 text-right font-mono text-xs font-semibold text-[#0E1117] tabular-nums">
+                      {formatPercent(row.ctrPct)}
+                    </td>
+                    <td className="px-3 py-3 whitespace-nowrap">
+                      <StatusBadge status={row.status} />
+                    </td>
+                    <td className="px-3 py-3 text-right font-mono text-xs whitespace-nowrap text-[#5D657A] tabular-nums">
+                      {formatIstDateTime(row.submittedAt || row.createdAt)}
+                    </td>
+                    <td className="px-6 py-3 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1.5">
+                        <Link
+                          href={`/history/${row.id}`}
+                          className="inline-flex items-center gap-1 rounded-full border border-[#ECEEF5] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0E1117] transition-colors hover:border-[#111318] hover:bg-[#111318] hover:text-white"
+                        >
+                          <Eye className="h-3 w-3" /> Details
+                        </Link>
+                        <button
+                          type="button"
+                          title="Duplicate into composer"
+                          onClick={() => void applyDuplicateCampaign(row.id, eligibleGames)}
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[#ECEEF5] bg-white text-[#5D657A] transition-colors hover:border-[#8B92F6] hover:bg-[#EEF0FF] hover:text-[#4F46E5] cursor-pointer"
+                        >
+                          <Copy className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
 
       {/* Send Test Device Picker Modal */}
       <Modal

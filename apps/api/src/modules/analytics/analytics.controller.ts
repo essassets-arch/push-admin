@@ -1,5 +1,5 @@
-import { Body, Controller, Get, Post, Query, Req } from '@nestjs/common';
-import type { Request } from 'express';
+import { Body, Controller, Get, Post, Query, Req, Res } from '@nestjs/common';
+import type { Request, Response } from 'express';
 import {
   AuthenticatedAdmin,
   CurrentAdmin,
@@ -153,5 +153,65 @@ export class AnalyticsController {
       gameId,
       platform,
     });
+  }
+
+  @Get('history')
+  @RequirePermissions('campaigns:read')
+  getNotificationHistory(
+    @Query('preset') preset?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('gameId') gameId?: string,
+    @Query('status') status?: string,
+    @Query('notificationType') notificationType?: string,
+    @Query('search') search?: string,
+    @Query('sortBy') sortBy?: string,
+    @Query('sortDir') sortDir?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.analyticsService.getNotificationHistory({
+      preset,
+      from,
+      to,
+      gameId,
+      status,
+      notificationType,
+      search,
+      sortBy,
+      sortDir,
+      page: page ? Number(page) : 1,
+      limit: limit ? Number(limit) : 20,
+    });
+  }
+
+  @Get('history/export')
+  @RequirePermissions('campaigns:read')
+  async exportNotificationHistoryCsv(
+    @Res() res: Response,
+    @Query('preset') preset?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('gameId') gameId?: string,
+    @Query('status') status?: string,
+    @Query('notificationType') notificationType?: string,
+    @Query('search') search?: string,
+    @Query('sortBy') sortBy?: string,
+    @Query('sortDir') sortDir?: string,
+  ) {
+    const { filename, csv } = await this.analyticsService.exportNotificationHistoryCsv({
+      preset,
+      from,
+      to,
+      gameId,
+      status,
+      notificationType,
+      search,
+      sortBy,
+      sortDir,
+    });
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(csv);
   }
 }

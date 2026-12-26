@@ -243,9 +243,136 @@ export interface CampaignListItem {
   };
 }
 
+export interface CampaignDetailMetrics {
+  targetedRecipients: number;
+  submitted: number;
+  successfullySent: number;
+  confirmedDelivered: number | null;
+  impressions: number | null;
+  uniqueClicks: number;
+  totalClicks: number;
+  notClicked: number;
+  pendingCount: number;
+  failedCount: number;
+  retryableFailedCount: number;
+  permanentFailedCount: number;
+  acceptanceRatePct: number | null;
+  confirmedDeliveryRatePct: number | null;
+  ctrPct: number | null;
+  ctrVsConfirmedDeliveredPct: number | null;
+}
+
 export interface CampaignDetailResponse extends CampaignListItem {
   deliveriesByStatus: Record<string, number>;
   template: { id: string; name: string; language: string } | null;
+  metrics?: CampaignDetailMetrics;
+  recentClicks?: Array<{
+    id: string;
+    eventType: string;
+    occurredAtUtc: string;
+    gameName: string;
+    installationId: string;
+    platform: 'ANDROID' | 'IOS';
+    deviceModel: string | null;
+    appVersion: string;
+    fcmTokenMasked: string;
+  }>;
+}
+
+export interface NotificationHistoryItem {
+  id: string;
+  name: string;
+  notificationType: NotificationType;
+  title: string;
+  body: string;
+  imageUrl: string | null;
+  clickUrl: string | null;
+  deepLink: string | null;
+  targetMode: CampaignListItem['targetMode'];
+  status: CampaignListItem['status'];
+  targetGames: Array<{ id: string; name: string; slug: string; packageId: string }>;
+  createdBy: { id: string; fullName: string; email: string } | null;
+  schedule: {
+    id: string;
+    scheduledForUtc: string;
+    displayTimezone: string;
+    status: string;
+  } | null;
+  submittedAt: string | null;
+  completedAt: string | null;
+  createdAt: string;
+  targetedRecipients: number;
+  sentCount: number;
+  acceptedCount: number;
+  confirmedDeliveredCount: number | null;
+  impressionsCount: number | null;
+  uniqueClickedCount: number;
+  totalClickedCount: number;
+  notClickedCount: number;
+  pendingCount: number;
+  failedCount: number;
+  retryableFailedCount: number;
+  permanentFailedCount: number;
+  acceptanceRatePct: number | null;
+  ctrPct: number | null;
+  ctrVsConfirmedDeliveredPct: number | null;
+}
+
+export interface NotificationHistoryResponse {
+  range: {
+    preset: string;
+    from: string;
+    to: string;
+    fromDate: string;
+    toDate: string;
+    displayTimezone: string;
+  };
+  filters: {
+    gameId: string | null;
+    status: string | null;
+    notificationType: string | null;
+    search: string | null;
+  };
+  audience: {
+    totalRegisteredDevices: number;
+    notificationEnabledDevices: number;
+    eligibleDevices: number;
+  };
+  summary: {
+    totalCampaigns: number;
+    totalTargetedRecipients: number;
+    totalSubmitted: number;
+    successfullySent: number;
+    confirmedDelivered: number | null;
+    confirmedDeliveredRaw: number;
+    impressions: number | null;
+    impressionsRaw: number;
+    uniqueClicks: number;
+    totalClicks: number;
+    deliveredButNotClicked: number;
+    confirmedDeliveredNotClicked: number | null;
+    pendingNotifications: number;
+    failedNotifications: number;
+    failedRetryable: number;
+    failedPermanent: number;
+    deliveryRatePct: number | null;
+    confirmedDeliveryRatePct: number | null;
+    ctrPct: number | null;
+    ctrVsConfirmedDeliveredPct: number | null;
+  };
+  dailySeries: Array<{
+    day: string;
+    submitted: number;
+    fcmAccepted: number;
+    failed: number;
+    received: number;
+    displayed: number;
+    opened: number;
+    clicked: number;
+  }>;
+  items: NotificationHistoryItem[];
+  pagination: PaginationMeta;
+  metricDefinitions: Record<string, string>;
 }
 
 export interface DeliveryRowItem {

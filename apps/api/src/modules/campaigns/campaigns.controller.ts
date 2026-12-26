@@ -101,13 +101,27 @@ export class CampaignsController {
     @Query('limit') limit?: string,
     @Query('status') status?: string,
     @Query('gameId') gameId?: string,
+    @Query('engagement') engagement?: string,
   ) {
     return this.campaignsService.listDeliveries(id, {
       page: page ? Number(page) : 1,
       limit: limit ? Number(limit) : 25,
       status,
       gameId,
+      engagement,
     });
+  }
+
+  @Get(':id/export')
+  @RequirePermissions('campaigns:read')
+  async exportCsv(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Res() res: Response,
+  ) {
+    const { filename, csv } = await this.campaignsService.exportCampaignCsv(id);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(csv);
   }
 
   @Patch(':id')

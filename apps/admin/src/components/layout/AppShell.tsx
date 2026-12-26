@@ -11,6 +11,7 @@ import {
   FileText,
   Gamepad2,
   History,
+  Layers,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -41,7 +42,8 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { label: 'Overview', href: '/overview', icon: LayoutDashboard, permission: 'overview:read', group: 'core' },
   { label: 'Send Notification', href: '/send', icon: Send, permission: 'campaigns:write', group: 'core' },
-  { label: 'Campaigns', href: '/campaigns', icon: History, permission: 'campaigns:read', group: 'core' },
+  { label: 'Notification History', href: '/history', icon: History, permission: 'campaigns:read', group: 'core' },
+  { label: 'Campaigns', href: '/campaigns', icon: Layers, permission: 'campaigns:read', group: 'core' },
   { label: 'Scheduled', href: '/scheduled', icon: CalendarClock, permission: 'schedules:read', group: 'core' },
   { label: 'Games', href: '/games', icon: Gamepad2, permission: 'games:read', group: 'assets' },
   { label: 'Devices', href: '/devices', icon: Smartphone, permission: 'devices:read', group: 'assets' },

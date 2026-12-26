@@ -37,7 +37,7 @@ D:\push-admin\
 │   └── admin/                                     # Next.js App Router Admin Panel (Tailwind CSS + Server-Protected Cookies)
 │       └── src/
 │           ├── app/(auth)/                        # /login
-│           ├── app/(app)/                         # /overview, /games, /send, /devices, /campaigns, /scheduled, /templates, /analytics, /admins
+│           ├── app/(app)/                         # /overview, /games, /send, /history, /history/[id], /devices, /campaigns, /scheduled, /templates, /analytics, /admins
 │           ├── app/(legal)/                       # /privacy, /terms
 │           └── components/                        # Sidebar, Topbar, Composer, Preview, DataTable, Drawers, Modals, CookieBanner
 └── infra/

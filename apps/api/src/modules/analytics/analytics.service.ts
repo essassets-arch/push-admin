@@ -2,9 +2,11 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import {
   AppPlatform,
   AttestationStatus,
+  CampaignStatus,
   DeliveryStatus,
   InstallationStatus,
   NotificationEventType,
+  NotificationType,
   PermissionStatus,
   Prisma,
   StoreDownloadSource,
@@ -105,6 +107,29 @@ function parseDateOnlyUtc(dateStr: string): Date {
   return d;
 }
 
+const HISTORY_SORT_FIELDS = new Set([
+  'createdAt',
+  'submittedAt',
+  'name',
+  'status',
+  'estimatedTargetCount',
+  'fcmAcceptedCount',
+  'failedCount',
+]);
+
+function escapeCsvCell(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  let str = String(value);
+  // Prevent CSV / spreadsheet formula injection (OWASP)
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
 @Injectable()
 export class AnalyticsService {
   constructor(
@@ -123,6 +148,9 @@ export class AnalyticsService {
         IST_OFFSET_MS,
     );
 
+    if (preset === 'all') {
+      return { from: new Date('2020-01-01T00:00:00.000Z'), to: now, preset: 'all' };
+    }
     if (preset === 'today') {
       return { from: startOfIstTodayUtc, to: now, preset };
     }
@@ -1464,6 +1492,463 @@ export class AnalyticsService {
     }
 
     return Array.from(byDay.values()).sort((a, b) => a.day.localeCompare(b.day));
+  }
+
+  /**
+   * Complete Notification History & Campaign Analytics module:
+   * Aggregated studio/app metrics, unique click deduplication, honest FCM-accepted vs confirmed-delivered separation,
+   * server-side filtering, allowlisted sorting, pagination, and engagement trends.
+   */
+  async getNotificationHistory(
+    filter: DateRangeFilter & {
+      page?: number;
+      limit?: number;
+      gameId?: string;
+      status?: string;
+      notificationType?: string;
+      search?: string;
+      sortBy?: string;
+      sortDir?: string;
+    },
+  ) {
+    const range = this.resolveDateRange({
+      preset: filter.preset || '30d',
+      from: filter.from,
+      to: filter.to,
+    });
+    const validGameId = assertOptionalUuid(filter.gameId, 'gameId');
+    const page = Math.max(1, Number(filter.page || 1));
+    const limit = Math.min(100, Math.max(1, Number(filter.limit || 20)));
+    const sortBy = HISTORY_SORT_FIELDS.has(filter.sortBy || '')
+      ? (filter.sortBy as
+          | 'createdAt'
+          | 'submittedAt'
+          | 'name'
+          | 'status'
+          | 'estimatedTargetCount'
+          | 'fcmAcceptedCount'
+          | 'failedCount')
+      : 'createdAt';
+    const sortDir: Prisma.SortOrder = filter.sortDir === 'asc' ? 'asc' : 'desc';
+
+    const where: Prisma.NotificationCampaignWhereInput = {
+      deletedAt: null,
+      createdAt: { gte: range.from, lte: range.to },
+    };
+
+    if (validGameId) {
+      where.targets = { some: { gameId: validGameId } };
+    }
+    if (filter.status && Object.values(CampaignStatus).includes(filter.status as CampaignStatus)) {
+      where.status = filter.status as CampaignStatus;
+    }
+    if (
+      filter.notificationType &&
+      Object.values(NotificationType).includes(filter.notificationType as NotificationType)
+    ) {
+      where.notificationType = filter.notificationType as NotificationType;
+    }
+    if (filter.search?.trim()) {
+      const q = filter.search.trim();
+      const orFilters: Prisma.NotificationCampaignWhereInput[] = [
+        { name: { contains: q, mode: 'insensitive' } },
+        { title: { contains: q, mode: 'insensitive' } },
+        { body: { contains: q, mode: 'insensitive' } },
+      ];
+      if (UUID_REGEX.test(q)) {
+        orFilters.push({ id: q });
+      }
+      where.OR = orFilters;
+    }
+
+    const instScopeWhere: Prisma.DeviceInstallationWhereInput = {
+      deletedAt: null,
+      ...(validGameId ? { gameId: validGameId } : {}),
+    };
+
+    const [
+      totalRegisteredDevices,
+      notificationEnabledDevices,
+      eligibleDevices,
+      matchingCampaignAgg,
+      matchingCampaignIdsRaw,
+      pagedCampaigns,
+      dailySeries,
+    ] = await Promise.all([
+      this.prisma.deviceInstallation.count({ where: instScopeWhere }),
+      this.prisma.deviceInstallation.count({
+        where: { ...instScopeWhere, permissionStatus: PermissionStatus.GRANTED },
+      }),
+      this.prisma.deviceInstallation.count({
+        where: {
+          ...instScopeWhere,
+          status: InstallationStatus.ACTIVE,
+          tokenStatus: TokenStatus.VALID,
+          permissionStatus: { not: PermissionStatus.DENIED },
+          game: { targetingEnabled: true, deletedAt: null },
+        },
+      }),
+      this.prisma.notificationCampaign.aggregate({
+        where,
+        _count: { _all: true },
+        _sum: {
+          estimatedTargetCount: true,
+          submittedCount: true,
+          fcmAcceptedCount: true,
+          failedCount: true,
+        },
+      }),
+      this.prisma.notificationCampaign.findMany({
+        where,
+        select: { id: true },
+        take: 2000,
+        orderBy: { createdAt: 'desc' },
+      }),
+      this.prisma.notificationCampaign.findMany({
+        where,
+        orderBy: { [sortBy]: sortDir },
+        skip: (page - 1) * limit,
+        take: limit,
+        include: {
+          targets: {
+            include: {
+              game: { select: { id: true, name: true, slug: true, packageId: true } },
+            },
+          },
+          schedule: { select: { id: true, scheduledForUtc: true, displayTimezone: true, status: true } },
+          createdBy: { select: { id: true, fullName: true, email: true } },
+        },
+      }),
+      this.getDailySeries(range.from, range.to, validGameId),
+    ]);
+
+    const total = matchingCampaignAgg._count._all;
+    const allMatchingIds = matchingCampaignIdsRaw.map((c) => c.id);
+    const pagedIds = pagedCampaigns.map((c) => c.id);
+
+    // Aggregate pending/failure classes and deduplicated engagement across matching campaigns
+    const [allDeliveryStatusGroups, pagedDeliveryStatusGroups, allEventAgg, pagedEventAgg] =
+      await Promise.all([
+        allMatchingIds.length
+          ? this.prisma.notificationDelivery.groupBy({
+              by: ['status'],
+              where: { campaignId: { in: allMatchingIds } },
+              _count: { _all: true },
+            })
+          : Promise.resolve([]),
+        pagedIds.length
+          ? this.prisma.notificationDelivery.groupBy({
+              by: ['campaignId', 'status'],
+              where: { campaignId: { in: pagedIds } },
+              _count: { _all: true },
+            })
+          : Promise.resolve([]),
+        allMatchingIds.length
+          ? this.prisma.$queryRaw<
+              Array<{
+                confirmed_delivered: bigint;
+                impressions: bigint;
+                unique_clicks: bigint;
+                total_clicks: bigint;
+              }>
+            >(Prisma.sql`
+              SELECT
+                COUNT(DISTINCT (campaign_id, installation_id)) FILTER (
+                  WHERE event_type IN ('notification_received', 'notification_displayed', 'notification_opened', 'notification_action_clicked')
+                ) AS confirmed_delivered,
+                COUNT(DISTINCT (campaign_id, installation_id)) FILTER (
+                  WHERE event_type = 'notification_displayed'
+                ) AS impressions,
+                COUNT(DISTINCT (campaign_id, installation_id)) FILTER (
+                  WHERE event_type IN ('notification_opened', 'notification_action_clicked')
+                ) AS unique_clicks,
+                COUNT(*) FILTER (
+                  WHERE event_type IN ('notification_opened', 'notification_action_clicked')
+                ) AS total_clicks
+              FROM notification_events
+              WHERE campaign_id = ANY(${allMatchingIds}::uuid[])
+            `)
+          : Promise.resolve([]),
+        pagedIds.length
+          ? this.prisma.$queryRaw<
+              Array<{
+                campaign_id: string;
+                confirmed_delivered: bigint;
+                impressions: bigint;
+                unique_clicks: bigint;
+                total_clicks: bigint;
+              }>
+            >(Prisma.sql`
+              SELECT
+                campaign_id::text AS campaign_id,
+                COUNT(DISTINCT installation_id) FILTER (
+                  WHERE event_type IN ('notification_received', 'notification_displayed', 'notification_opened', 'notification_action_clicked')
+                ) AS confirmed_delivered,
+                COUNT(DISTINCT installation_id) FILTER (
+                  WHERE event_type = 'notification_displayed'
+                ) AS impressions,
+                COUNT(DISTINCT installation_id) FILTER (
+                  WHERE event_type IN ('notification_opened', 'notification_action_clicked')
+                ) AS unique_clicks,
+                COUNT(*) FILTER (
+                  WHERE event_type IN ('notification_opened', 'notification_action_clicked')
+                ) AS total_clicks
+              FROM notification_events
+              WHERE campaign_id = ANY(${pagedIds}::uuid[])
+              GROUP BY campaign_id
+            `)
+          : Promise.resolve([]),
+      ]);
+
+    let pendingNotifications = 0;
+    let failedRetryable = 0;
+    let failedPermanent = 0;
+    for (const g of allDeliveryStatusGroups) {
+      if (g.status === DeliveryStatus.QUEUED || g.status === DeliveryStatus.SUBMITTED) {
+        pendingNotifications += g._count._all;
+      }
+      if (g.status === DeliveryStatus.FAILED_TRANSIENT) failedRetryable += g._count._all;
+      if (g.status === DeliveryStatus.FAILED_PERMANENT) failedPermanent += g._count._all;
+    }
+
+    const evtSum = allEventAgg[0];
+    const confirmedDelivered = evtSum ? Number(evtSum.confirmed_delivered) : 0;
+    const impressions = evtSum ? Number(evtSum.impressions) : 0;
+    const uniqueClicks = evtSum ? Number(evtSum.unique_clicks) : 0;
+    const totalClicks = evtSum ? Number(evtSum.total_clicks) : 0;
+
+    const totalTargetedRecipients = matchingCampaignAgg._sum.estimatedTargetCount ?? 0;
+    const totalSubmitted = matchingCampaignAgg._sum.submittedCount ?? 0;
+    const successfullySent = matchingCampaignAgg._sum.fcmAcceptedCount ?? 0;
+    const failedNotifications = matchingCampaignAgg._sum.failedCount ?? 0;
+    const deliveredButNotClicked = Math.max(0, successfullySent - uniqueClicks);
+    const confirmedDeliveredNotClicked =
+      confirmedDelivered > 0 ? Math.max(0, confirmedDelivered - uniqueClicks) : null;
+
+    const pagedDeliveryMap = new Map<
+      string,
+      { pending: number; retryableFailed: number; permanentFailed: number }
+    >();
+    for (const g of pagedDeliveryStatusGroups) {
+      const b = pagedDeliveryMap.get(g.campaignId) ?? {
+        pending: 0,
+        retryableFailed: 0,
+        permanentFailed: 0,
+      };
+      if (g.status === DeliveryStatus.QUEUED || g.status === DeliveryStatus.SUBMITTED) {
+        b.pending += g._count._all;
+      }
+      if (g.status === DeliveryStatus.FAILED_TRANSIENT) b.retryableFailed += g._count._all;
+      if (g.status === DeliveryStatus.FAILED_PERMANENT) b.permanentFailed += g._count._all;
+      pagedDeliveryMap.set(g.campaignId, b);
+    }
+
+    const pagedEvtMap = new Map(
+      pagedEventAgg.map((row) => [
+        row.campaign_id,
+        {
+          confirmedDelivered: Number(row.confirmed_delivered),
+          impressions: Number(row.impressions),
+          uniqueClicks: Number(row.unique_clicks),
+          totalClicks: Number(row.total_clicks),
+        },
+      ]),
+    );
+
+    const items = pagedCampaigns.map((c) => {
+      const d = pagedDeliveryMap.get(c.id) ?? {
+        pending: 0,
+        retryableFailed: 0,
+        permanentFailed: 0,
+      };
+      const e = pagedEvtMap.get(c.id) ?? {
+        confirmedDelivered: 0,
+        impressions: 0,
+        uniqueClicks: 0,
+        totalClicks: 0,
+      };
+      const notClickedCount = Math.max(0, c.fcmAcceptedCount - e.uniqueClicks);
+      return {
+        id: c.id,
+        name: c.name,
+        notificationType: c.notificationType,
+        title: c.title,
+        body: c.body,
+        imageUrl: c.imageUrl,
+        clickUrl: c.clickUrl,
+        deepLink: c.deepLink,
+        targetMode: c.targetMode,
+        status: c.status,
+        targetGames: c.targets.map((t) => ({
+          id: t.game.id,
+          name: t.game.name,
+          slug: t.game.slug,
+          packageId: t.game.packageId,
+        })),
+        createdBy: c.createdBy,
+        schedule: c.schedule,
+        submittedAt: c.submittedAt ? c.submittedAt.toISOString() : null,
+        completedAt: c.completedAt ? c.completedAt.toISOString() : null,
+        createdAt: c.createdAt.toISOString(),
+        targetedRecipients: c.estimatedTargetCount,
+        sentCount: c.submittedCount,
+        acceptedCount: c.fcmAcceptedCount,
+        confirmedDeliveredCount: e.confirmedDelivered > 0 ? e.confirmedDelivered : null,
+        impressionsCount: e.impressions > 0 ? e.impressions : null,
+        uniqueClickedCount: e.uniqueClicks,
+        totalClickedCount: e.totalClicks,
+        notClickedCount,
+        pendingCount: d.pending,
+        failedCount: c.failedCount,
+        retryableFailedCount: d.retryableFailed,
+        permanentFailedCount: d.permanentFailed,
+        acceptanceRatePct: pct(c.fcmAcceptedCount, c.submittedCount),
+        ctrPct: pct(e.uniqueClicks, c.fcmAcceptedCount),
+        ctrVsConfirmedDeliveredPct:
+          e.confirmedDelivered > 0 ? pct(e.uniqueClicks, e.confirmedDelivered) : null,
+      };
+    });
+
+    return {
+      range: {
+        preset: range.preset,
+        from: range.from.toISOString(),
+        to: range.to.toISOString(),
+        fromDate: toIstDateString(range.from),
+        toDate: toIstDateString(range.to),
+        displayTimezone: ADMIN_DEFAULT_TIMEZONE,
+      },
+      filters: {
+        gameId: validGameId ?? null,
+        status: filter.status || null,
+        notificationType: filter.notificationType || null,
+        search: filter.search?.trim() || null,
+      },
+      audience: {
+        totalRegisteredDevices,
+        notificationEnabledDevices,
+        eligibleDevices,
+      },
+      summary: {
+        totalCampaigns: total,
+        totalTargetedRecipients,
+        totalSubmitted,
+        successfullySent,
+        confirmedDelivered: confirmedDelivered > 0 ? confirmedDelivered : null,
+        confirmedDeliveredRaw: confirmedDelivered,
+        impressions: impressions > 0 ? impressions : null,
+        impressionsRaw: impressions,
+        uniqueClicks,
+        totalClicks,
+        deliveredButNotClicked,
+        confirmedDeliveredNotClicked,
+        pendingNotifications,
+        failedNotifications,
+        failedRetryable,
+        failedPermanent,
+        deliveryRatePct: pct(successfullySent, totalSubmitted),
+        confirmedDeliveryRatePct:
+          confirmedDelivered > 0 ? pct(confirmedDelivered, successfullySent) : null,
+        ctrPct: pct(uniqueClicks, successfullySent),
+        ctrVsConfirmedDeliveredPct:
+          confirmedDelivered > 0 ? pct(uniqueClicks, confirmedDelivered) : null,
+      },
+      dailySeries,
+      items,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.max(1, Math.ceil(total / limit)),
+      },
+      metricDefinitions: HONEST_METRIC_DEFINITIONS,
+    };
+  }
+
+  async exportNotificationHistoryCsv(
+    filter: DateRangeFilter & {
+      gameId?: string;
+      status?: string;
+      notificationType?: string;
+      search?: string;
+      sortBy?: string;
+      sortDir?: string;
+    },
+  ): Promise<{ filename: string; csv: string }> {
+    const history = await this.getNotificationHistory({
+      ...filter,
+      page: 1,
+      limit: 100,
+    });
+
+    // Fetch remaining pages up to 1,000 rows safely
+    const allItems = [...history.items];
+    const maxPages = Math.min(10, history.pagination.totalPages);
+    for (let p = 2; p <= maxPages; p++) {
+      const next = await this.getNotificationHistory({ ...filter, page: p, limit: 100 });
+      allItems.push(...next.items);
+    }
+
+    const headers = [
+      'Campaign ID',
+      'Campaign Name',
+      'Application(s)',
+      'Notification Type',
+      'Title',
+      'Message',
+      'Status',
+      'Targeted Recipients',
+      'Submitted',
+      'Successfully Sent (FCM Accepted)',
+      'Confirmed Delivered (App Telemetry)',
+      'Impressions (Displayed)',
+      'Unique Clicks',
+      'Total Clicks',
+      'Not Clicked',
+      'Pending',
+      'Failed',
+      'CTR (%)',
+      'Acceptance Rate (%)',
+      'Created By',
+      'Sent At (UTC)',
+    ];
+
+    const lines = [
+      headers.map(escapeCsvCell).join(','),
+      ...allItems.map((row) =>
+        [
+          row.id,
+          row.name,
+          row.targetGames.map((g) => g.name).join(' | '),
+          row.notificationType,
+          row.title,
+          row.body,
+          row.status,
+          row.targetedRecipients,
+          row.sentCount,
+          row.acceptedCount,
+          row.confirmedDeliveredCount ?? 'Unavailable',
+          row.impressionsCount ?? 'Unavailable',
+          row.uniqueClickedCount,
+          row.totalClickedCount,
+          row.notClickedCount,
+          row.pendingCount,
+          row.failedCount,
+          row.ctrPct !== null ? `${row.ctrPct}%` : '—',
+          row.acceptanceRatePct !== null ? `${row.acceptanceRatePct}%` : '—',
+          row.createdBy?.fullName || row.createdBy?.email || '',
+          row.submittedAt || row.createdAt,
+        ]
+          .map(escapeCsvCell)
+          .join(','),
+      ),
+    ];
+
+    const todayStr = toIstDateString(new Date());
+    return {
+      filename: `ess-notification-history-${todayStr}.csv`,
+      csv: `\uFEFF${lines.join('\r\n')}\r\n`,
+    };
   }
 }
 
