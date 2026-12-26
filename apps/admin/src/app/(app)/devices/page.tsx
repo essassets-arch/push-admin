@@ -2,11 +2,12 @@
 
 import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { Ban, CheckCircle2, Eye, Search, ShieldOff, Smartphone } from 'lucide-react';
+import { Ban, CheckCircle2, Search, ShieldOff, Smartphone } from 'lucide-react';
 import { useAuth } from '@/components/auth/AuthContext';
 import {
   Button,
   Card,
+  CircleActionIcon,
   ConfirmDialog,
   EmptyState,
   ErrorState,
@@ -42,6 +43,9 @@ function formatVerificationLabel(status?: InstallationItem['attestationStatus'])
       return 'Unverified';
   }
 }
+
+const FILTER_PILL_CLS =
+  'h-10 rounded-full border border-[#E2E5F0] bg-[#FAFBFD] px-3.5 text-xs font-medium text-[#0E1117] transition-all focus:border-[#8B92F6] focus:bg-white focus:ring-2 focus:ring-[#EEF0FF]';
 
 function DevicesContent() {
   const searchParams = useSearchParams();
@@ -184,15 +188,15 @@ function DevicesContent() {
         breadcrumbs={[{ label: 'Overview', href: '/overview' }, { label: 'Devices' }]}
       />
 
-      <Card padding="p-3.5" className="mb-5 space-y-3">
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
+      <Card padding="p-4" className="mb-5 space-y-3.5">
+        <div className="grid grid-cols-1 gap-2.5 md:grid-cols-12">
           <div className="relative md:col-span-4">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#94A3B8]" />
+            <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#8E95A9]" />
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search installation ID, model, or masked token..."
-              className="h-9 w-full rounded-lg border border-[#CBD5E1] pr-3 pl-9 text-sm"
+              className="h-10 w-full rounded-full border border-[#E2E5F0] bg-[#FAFBFD] pr-4 pl-10 text-xs text-[#0E1117] placeholder:text-[#9DA4B8] focus:border-[#8B92F6] focus:bg-white focus:ring-2 focus:ring-[#EEF0FF]"
             />
           </div>
           <select
@@ -202,7 +206,7 @@ function DevicesContent() {
               setGameId(e.target.value);
               setPage(1);
             }}
-            className="h-9 rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm md:col-span-3"
+            className={`${FILTER_PILL_CLS} md:col-span-3`}
           >
             <option value="">All Games</option>
             {games.map((g) => (
@@ -218,7 +222,7 @@ function DevicesContent() {
               setPage(1);
             }}
             placeholder="App version..."
-            className="h-9 rounded-lg border border-[#CBD5E1] px-3 text-sm md:col-span-2"
+            className={`${FILTER_PILL_CLS} md:col-span-2`}
           />
           <select
             aria-label="Filter by registration status"
@@ -227,7 +231,7 @@ function DevicesContent() {
               setStatus(e.target.value);
               setPage(1);
             }}
-            className="h-9 rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm md:col-span-3"
+            className={`${FILTER_PILL_CLS} md:col-span-3`}
           >
             <option value="">All Registration Statuses</option>
             <option value="ACTIVE">Active</option>
@@ -236,7 +240,7 @@ function DevicesContent() {
           </select>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 border-t border-[#E4E8F0] pt-3">
+        <div className="flex flex-wrap items-center gap-2 border-t border-[#F1F3F9] pt-3.5">
           <select
             aria-label="Filter by platform"
             value={platform}
@@ -244,7 +248,7 @@ function DevicesContent() {
               setPlatform(e.target.value);
               setPage(1);
             }}
-            className="h-8 rounded-lg border border-[#CBD5E1] bg-white px-2.5 text-xs"
+            className="h-8.5 rounded-full border border-[#E2E5F0] bg-[#FAFBFD] px-3.5 text-xs font-medium text-[#0E1117] focus:border-[#8B92F6] focus:bg-white"
           >
             <option value="">All Platforms</option>
             <option value="ANDROID">Android</option>
@@ -258,7 +262,7 @@ function DevicesContent() {
               setTokenStatus(e.target.value);
               setPage(1);
             }}
-            className="h-8 rounded-lg border border-[#CBD5E1] bg-white px-2.5 text-xs"
+            className="h-8.5 rounded-full border border-[#E2E5F0] bg-[#FAFBFD] px-3.5 text-xs font-medium text-[#0E1117] focus:border-[#8B92F6] focus:bg-white"
           >
             <option value="">All Token States</option>
             <option value="VALID">Valid</option>
@@ -273,10 +277,10 @@ function DevicesContent() {
               setOnlyStale((v) => !v);
               setPage(1);
             }}
-            className={`rounded-lg border px-3 py-1 text-xs font-medium cursor-pointer ${
+            className={`rounded-full border px-3.5 py-1.5 text-xs font-medium transition-all cursor-pointer ${
               onlyStale
-                ? 'border-[#F59E0B] bg-[#FEF3C7] text-[#B45309]'
-                : 'border-[#E4E8F0] bg-white text-[#475569]'
+                ? 'border-[#F59E0B] bg-[#FFF8EB] text-[#B45309]'
+                : 'border-[#ECEEF5] bg-white text-[#5D657A] hover:border-[#D5DAE8]'
             }`}
           >
             Stale / Inactive Tokens
@@ -288,10 +292,10 @@ function DevicesContent() {
               setOnlyDuplicates((v) => !v);
               setPage(1);
             }}
-            className={`rounded-lg border px-3 py-1 text-xs font-medium cursor-pointer ${
+            className={`rounded-full border px-3.5 py-1.5 text-xs font-medium transition-all cursor-pointer ${
               onlyDuplicates
-                ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8]'
-                : 'border-[#E4E8F0] bg-white text-[#475569]'
+                ? 'border-[#8B92F6] bg-[#EEF0FF] text-[#4F46E5]'
+                : 'border-[#ECEEF5] bg-white text-[#5D657A] hover:border-[#D5DAE8]'
             }`}
           >
             Duplicate Registrations
@@ -307,84 +311,86 @@ function DevicesContent() {
         <EmptyState
           icon={<Smartphone className="h-5 w-5" />}
           title="No game installations found"
-          description="Registered player devices appear automatically once your Unity games integrate the push notification package."
+          description="Registered player devices appear automatically once your mobile games integrate the push notification package."
         />
       ) : (
         <Card padding="p-0" className="overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-[#E4E8F0] bg-[#FAFBFD] text-xs font-semibold text-[#64748B]">
+              <thead className="border-b border-[#F1F3F9] bg-[#FAFBFD] text-[11.5px] font-medium text-[#8E95A9]">
                 <tr>
-                  <th className="px-5 py-3">Installation & Game</th>
-                  <th className="px-4 py-3">Platform / Version</th>
-                  <th className="px-4 py-3">Identity (Masked)</th>
-                  <th className="px-4 py-3">Permission</th>
-                  <th className="px-4 py-3">Verification & Status</th>
-                  <th className="px-5 py-3 text-right">Last Activity (IST)</th>
+                  <th className="px-6 py-3.5">Installation &amp; Game</th>
+                  <th className="px-4 py-3.5">Platform / Version</th>
+                  <th className="px-4 py-3.5">Identity (Masked)</th>
+                  <th className="px-4 py-3.5">Permission</th>
+                  <th className="px-4 py-3.5">Verification &amp; Status</th>
+                  <th className="px-6 py-3.5 text-right">Last Activity (IST)</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#E4E8F0]">
+              <tbody className="divide-y divide-[#F1F3F9]">
                 {items.map((d) => (
                   <tr
                     key={d.id}
                     onClick={() => void openInspector(d.id)}
-                    className="cursor-pointer hover:bg-[#FAFBFD]"
+                    className="group cursor-pointer transition-colors hover:bg-[#F8F9FC]"
                   >
-                    <td className="px-5 py-3.5">
-                      <p className="font-semibold text-[#0F172A]">{d.game.name}</p>
-                      <p className="font-mono text-xs text-[#64748B]">
+                    <td className="px-6 py-4">
+                      <p className="font-semibold text-[#0E1117] group-hover:text-[#4F46E5]">
+                        {d.game.name}
+                      </p>
+                      <p className="mt-0.5 font-mono text-xs text-[#8E95A9]">
                         {d.installationUuid.slice(0, 18)}… · {d.game.packageId}
                       </p>
                     </td>
-                    <td className="px-4 py-3.5">
+                    <td className="px-4 py-4">
                       <div className="flex items-center gap-1.5">
                         <span
-                          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                             d.platform === 'IOS'
-                              ? 'bg-[#0F172A] text-white'
-                              : 'bg-[#DCFCE7] text-[#166534]'
+                              ? 'bg-[#111318] text-white'
+                              : 'bg-[#EDFBF3] text-[#15803D]'
                           }`}
                         >
                           {d.platform === 'IOS' ? 'iOS' : 'Android'}
                         </span>
-                        <span className="text-xs font-medium text-[#0F172A]">v{d.appVersion}</span>
+                        <span className="text-xs font-medium text-[#0E1117]">v{d.appVersion}</span>
                       </div>
-                      <p className="mt-0.5 text-xs text-[#64748B]">
+                      <p className="mt-0.5 text-xs text-[#8E95A9]">
                         {d.deviceModel || 'Unknown model'}
                         {d.sdkVersion ? ` · Pkg ${d.sdkVersion}` : ''}
                       </p>
                     </td>
-                    <td className="px-4 py-3.5">
+                    <td className="px-4 py-4">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="rounded bg-[#EEF2FF] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#3730A3]">
+                        <span className="rounded-full bg-[#EEF0FF] px-2 py-0.5 font-mono text-[10px] font-semibold text-[#4F46E5]">
                           {d.identifierType === 'FID' ? 'FID' : 'FCM'}
                         </span>
                         <StatusBadge status={d.tokenStatus} />
                         {d.isDuplicateToken && (
-                          <span className="rounded bg-[#FEF3C7] px-1.5 py-0.5 text-[10px] font-semibold text-[#B45309]">
+                          <span className="rounded-full bg-[#FFF8EB] px-2 py-0.5 text-[10px] font-semibold text-[#B45309]">
                             Duplicate
                           </span>
                         )}
                       </div>
-                      <p className="mt-1 font-mono text-[11px] text-[#64748B]">{d.fcmTokenMasked}</p>
+                      <p className="mt-1 font-mono text-[11px] text-[#8E95A9]">{d.fcmTokenMasked}</p>
                     </td>
-                    <td className="px-4 py-3.5">
+                    <td className="px-4 py-4">
                       <StatusBadge status={d.permissionStatus} />
                     </td>
-                    <td className="px-4 py-3.5">
+                    <td className="px-4 py-4">
                       <div className="flex flex-col items-start gap-1">
                         <StatusBadge status={d.status} />
-                        <span className="text-[11px] font-medium text-[#475569]">
+                        <span className="text-[11px] font-medium text-[#5D657A]">
                           {formatVerificationLabel(d.attestationStatus)}
                         </span>
                       </div>
                     </td>
-                    <td className="px-5 py-3.5 text-right">
-                      <div className="flex items-center justify-end gap-2">
-                        <span className="font-mono text-xs text-[#475569] tabular-nums">
+                    <td className="px-6 py-4 text-right">
+                      <div className="flex items-center justify-end gap-2.5">
+                        <span className="font-mono text-xs text-[#5D657A] tabular-nums">
                           {formatIstDateTime(d.lastActivityAt)}
                         </span>
-                        <Eye className="h-3.5 w-3.5 text-[#94A3B8]" />
+                        <CircleActionIcon className="h-7 w-7" />
                       </div>
                     </td>
                   </tr>
@@ -410,7 +416,7 @@ function DevicesContent() {
         subtitle={detail?.installation.installationUuid}
       >
         {loadingDetail || !detail ? (
-          <div className="space-y-3 py-8 text-center text-sm text-[#64748B]">
+          <div className="space-y-3 py-8 text-center text-sm text-[#8E95A9]">
             Loading installation details...
           </div>
         ) : (
@@ -468,71 +474,71 @@ function DevicesContent() {
               </div>
             )}
 
-            <dl className="divide-y divide-[#E4E8F0] rounded-xl border border-[#E4E8F0] px-4 text-xs">
-              <div className="flex justify-between py-2.5">
-                <dt className="text-[#64748B]">Registration Type</dt>
-                <dd className="font-mono text-[#0F172A]">
+            <dl className="divide-y divide-[#F1F3F9] rounded-[20px] border border-[#ECEEF5] bg-[#FAFBFD] px-4 text-xs">
+              <div className="flex justify-between py-3">
+                <dt className="text-[#8E95A9]">Registration Type</dt>
+                <dd className="font-mono text-[#0E1117]">
                   {detail.installation.identifierType === 'FID' ? 'Firebase Installation ID (FID)' : 'Legacy Push Token'}
                 </dd>
               </div>
-              <div className="flex justify-between py-2.5">
-                <dt className="text-[#64748B]">App Verification</dt>
-                <dd className="font-medium text-[#0F172A]">
+              <div className="flex justify-between py-3">
+                <dt className="text-[#8E95A9]">App Verification</dt>
+                <dd className="font-medium text-[#0E1117]">
                   {formatVerificationLabel(detail.installation.attestationStatus)}
                 </dd>
               </div>
-              <div className="flex justify-between py-2.5">
-                <dt className="text-[#64748B]">Masked Identifier</dt>
-                <dd className="font-mono text-[#0F172A]">{detail.installation.fcmTokenMasked}</dd>
+              <div className="flex justify-between py-3">
+                <dt className="text-[#8E95A9]">Masked Identifier</dt>
+                <dd className="font-mono text-[#0E1117]">{detail.installation.fcmTokenMasked}</dd>
               </div>
-              <div className="flex justify-between py-2.5">
-                <dt className="text-[#64748B]">Package ID</dt>
-                <dd className="font-mono text-[#0F172A]">{detail.installation.game.packageId}</dd>
+              <div className="flex justify-between py-3">
+                <dt className="text-[#8E95A9]">Package ID</dt>
+                <dd className="font-mono text-[#0E1117]">{detail.installation.game.packageId}</dd>
               </div>
-              <div className="flex justify-between py-2.5">
-                <dt className="text-[#64748B]">Firebase App ID</dt>
-                <dd className="font-mono text-[#0F172A]">
+              <div className="flex justify-between gap-3 py-3">
+                <dt className="shrink-0 text-[#8E95A9]">Firebase App ID</dt>
+                <dd className="truncate font-mono text-[#0E1117]">
                   {detail.installation.firebaseAndroidApp.firebaseAppId}
                 </dd>
               </div>
-              <div className="flex justify-between py-2.5">
-                <dt className="text-[#64748B]">App / OS</dt>
-                <dd className="text-[#0F172A]">
-                  v{detail.installation.appVersion} · {detail.installation.osVersion || 'Android'}
+              <div className="flex justify-between py-3">
+                <dt className="text-[#8E95A9]">App / OS</dt>
+                <dd className="text-[#0E1117]">
+                  v{detail.installation.appVersion} · {detail.installation.osVersion || 'Mobile'}
                 </dd>
               </div>
-              <div className="flex justify-between py-2.5">
-                <dt className="text-[#64748B]">Locale / Timezone</dt>
-                <dd className="text-[#0F172A]">
+              <div className="flex justify-between py-3">
+                <dt className="text-[#8E95A9]">Locale / Timezone</dt>
+                <dd className="text-[#0E1117]">
                   {detail.installation.locale} · {detail.installation.timezone}
                 </dd>
               </div>
-              <div className="flex justify-between py-2.5">
-                <dt className="text-[#64748B]">Last Token Update</dt>
-                <dd className="font-mono text-[#475569]">
+              <div className="flex justify-between py-3">
+                <dt className="text-[#8E95A9]">Last Token Update</dt>
+                <dd className="font-mono text-[#5D657A]">
                   {formatIstDateTime(detail.installation.lastTokenUpdatedAt)}
                 </dd>
               </div>
-              <div className="flex justify-between py-2.5">
-                <dt className="text-[#64748B]">Last Activity</dt>
-                <dd className="font-mono text-[#475569]">
+              <div className="flex justify-between py-3">
+                <dt className="text-[#8E95A9]">Last Activity</dt>
+                <dd className="font-mono text-[#5D657A]">
                   {formatIstDateTime(detail.installation.lastActivityAt)}
                 </dd>
               </div>
             </dl>
 
             <div>
-              <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-[#64748B]">
+              <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-[#8E95A9]">
                 Subscribed Game Topics
               </h3>
               {detail.installation.topicSubscriptions.length === 0 ? (
-                <p className="text-xs text-[#94A3B8]">No topic subscriptions recorded.</p>
+                <p className="text-xs text-[#8E95A9]">No topic subscriptions recorded.</p>
               ) : (
                 <div className="flex flex-wrap gap-1.5">
                   {detail.installation.topicSubscriptions.map((t) => (
                     <span
                       key={t.id}
-                      className="rounded-md bg-[#EFF6FF] px-2 py-1 font-mono text-[11px] text-[#1D4ED8]"
+                      className="rounded-full bg-[#EEF0FF] px-3 py-1 font-mono text-[11px] text-[#4F46E5]"
                     >
                       {t.topicName}
                     </span>
@@ -542,21 +548,21 @@ function DevicesContent() {
             </div>
 
             <div>
-              <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-[#64748B]">
+              <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-[#8E95A9]">
                 Recent Deliveries
               </h3>
               {detail.recentDeliveries.length === 0 ? (
-                <p className="text-xs text-[#94A3B8]">No notification deliveries yet.</p>
+                <p className="text-xs text-[#8E95A9]">No notification deliveries yet.</p>
               ) : (
                 <div className="space-y-2">
                   {detail.recentDeliveries.map((del) => (
                     <div
                       key={del.id}
-                      className="flex items-center justify-between rounded-lg border border-[#E4E8F0] p-2.5 text-xs"
+                      className="flex items-center justify-between rounded-2xl border border-[#ECEEF5] bg-white p-3 text-xs"
                     >
                       <div className="min-w-0 pr-2">
-                        <p className="truncate font-semibold text-[#0F172A]">{del.campaign.name}</p>
-                        <p className="font-mono text-[11px] text-[#64748B]">
+                        <p className="truncate font-semibold text-[#0E1117]">{del.campaign.name}</p>
+                        <p className="mt-0.5 font-mono text-[11px] text-[#8E95A9]">
                           {formatIstDateTime(del.sentAt || del.createdAt)}
                         </p>
                       </div>

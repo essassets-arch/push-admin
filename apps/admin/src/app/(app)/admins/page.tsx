@@ -17,6 +17,7 @@ import { useAuth } from '@/components/auth/AuthContext';
 import {
   Button,
   Card,
+  CircleActionIcon,
   EmptyState,
   ErrorState,
   Modal,
@@ -37,6 +38,9 @@ import type {
 } from '@/lib/types';
 
 type TabKey = 'team' | 'firebase' | 'activity';
+
+const MODAL_INPUT_CLS =
+  'h-10 w-full rounded-xl border border-[#E2E5F0] bg-[#FAFBFD] px-3.5 text-sm text-[#0E1117] placeholder:text-[#9DA4B8] transition-all focus:border-[#8B92F6] focus:bg-white focus:ring-2 focus:ring-[#EEF0FF]';
 
 export default function AdminsAndSettingsPage() {
   const { hasPermission } = useAuth();
@@ -216,45 +220,45 @@ export default function AdminsAndSettingsPage() {
         }
       />
 
-      {/* Tabs */}
-      <div className="mb-6 flex flex-wrap items-center gap-2 border-b border-[#E4E8F0]">
+      {/* Pillio Segmented Tabs */}
+      <div className="mb-6 inline-flex flex-wrap items-center gap-1 rounded-full border border-[#ECEEF5] bg-white p-1.5 shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
         {canReadAdmins && (
           <button
             type="button"
             onClick={() => setActiveTab('team')}
-            className={`inline-flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold cursor-pointer ${
+            className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold transition-all cursor-pointer ${
               activeTab === 'team'
-                ? 'border-[#1D4ED8] text-[#1D4ED8]'
-                : 'border-transparent text-[#64748B] hover:text-[#0F172A]'
+                ? 'bg-[#111318] text-white shadow-xs'
+                : 'text-[#5D657A] hover:bg-[#F4F5FA] hover:text-[#0E1117]'
             }`}
           >
-            <Users className="h-4 w-4" /> Team Accounts
+            <Users className="h-3.5 w-3.5" /> Team Accounts
           </button>
         )}
         {canReadFirebase && (
           <button
             type="button"
             onClick={() => setActiveTab('firebase')}
-            className={`inline-flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold cursor-pointer ${
+            className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold transition-all cursor-pointer ${
               activeTab === 'firebase'
-                ? 'border-[#1D4ED8] text-[#1D4ED8]'
-                : 'border-transparent text-[#64748B] hover:text-[#0F172A]'
+                ? 'bg-[#111318] text-white shadow-xs'
+                : 'text-[#5D657A] hover:bg-[#F4F5FA] hover:text-[#0E1117]'
             }`}
           >
-            <Flame className="h-4 w-4" /> Firebase Connection
+            <Flame className="h-3.5 w-3.5" /> Firebase Connection
           </button>
         )}
         {canReadAudit && (
           <button
             type="button"
             onClick={() => setActiveTab('activity')}
-            className={`inline-flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold cursor-pointer ${
+            className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold transition-all cursor-pointer ${
               activeTab === 'activity'
-                ? 'border-[#1D4ED8] text-[#1D4ED8]'
-                : 'border-transparent text-[#64748B] hover:text-[#0F172A]'
+                ? 'bg-[#111318] text-white shadow-xs'
+                : 'text-[#5D657A] hover:bg-[#F4F5FA] hover:text-[#0E1117]'
             }`}
           >
-            <Shield className="h-4 w-4" /> Activity Log
+            <Shield className="h-3.5 w-3.5" /> Activity Log
           </button>
         )}
       </div>
@@ -269,34 +273,34 @@ export default function AdminsAndSettingsPage() {
           <Card padding="p-0" className="overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
-                <thead className="border-b border-[#E4E8F0] bg-[#FAFBFD] text-xs font-semibold text-[#64748B]">
+                <thead className="border-b border-[#F1F3F9] bg-[#FAFBFD] text-[11.5px] font-medium text-[#8E95A9]">
                   <tr>
-                    <th className="px-5 py-3">Team Member</th>
-                    <th className="px-4 py-3">Role</th>
-                    <th className="px-4 py-3">Status</th>
-                    <th className="px-4 py-3">Last Sign-In (IST)</th>
-                    <th className="px-5 py-3 text-right">Actions</th>
+                    <th className="px-6 py-3.5">Team Member</th>
+                    <th className="px-4 py-3.5">Role</th>
+                    <th className="px-4 py-3.5">Status</th>
+                    <th className="px-4 py-3.5">Last Sign-In (IST)</th>
+                    <th className="px-6 py-3.5 text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#E4E8F0]">
+                <tbody className="divide-y divide-[#F1F3F9]">
                   {admins.map((a) => (
-                    <tr key={a.id} className="hover:bg-[#FAFBFD]">
-                      <td className="px-5 py-3.5">
-                        <p className="font-semibold text-[#0F172A]">{a.fullName}</p>
-                        <p className="text-xs text-[#64748B]">{a.email}</p>
+                    <tr key={a.id} className="transition-colors hover:bg-[#F8F9FC]">
+                      <td className="px-6 py-4">
+                        <p className="font-semibold text-[#0E1117]">{a.fullName}</p>
+                        <p className="mt-0.5 text-xs text-[#8E95A9]">{a.email}</p>
                       </td>
-                      <td className="px-4 py-3.5">
-                        <span className="rounded-md bg-[#EFF6FF] px-2.5 py-1 text-xs font-semibold text-[#1D4ED8]">
+                      <td className="px-4 py-4">
+                        <span className="rounded-full bg-[#EEF0FF] px-3 py-1 text-xs font-semibold text-[#4F46E5]">
                           {humanRoleLabel(a.role.code)}
                         </span>
                       </td>
-                      <td className="px-4 py-3.5">
+                      <td className="px-4 py-4">
                         <StatusBadge status={a.status} />
                       </td>
-                      <td className="px-4 py-3.5 font-mono text-xs text-[#475569]">
+                      <td className="px-4 py-4 font-mono text-xs text-[#5D657A]">
                         {a.lastLoginAt ? formatIstDateTime(a.lastLoginAt) : 'Never signed in'}
                       </td>
-                      <td className="px-5 py-3.5 text-right">
+                      <td className="px-6 py-4 text-right">
                         {canManageAdmins && (
                           <Button
                             variant="secondary"
@@ -333,15 +337,15 @@ export default function AdminsAndSettingsPage() {
           <div className="space-y-6">
             <Card>
               <div className="flex flex-wrap items-center justify-between gap-4">
-                <div className="flex items-center gap-3">
-                  <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#DCFCE7] text-[#15803D]">
+                <div className="flex items-center gap-3.5">
+                  <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#EDFBF3] text-[#15803D]">
                     <CheckCircle2 className="h-5 w-5" />
                   </span>
                   <div>
-                    <h2 className="font-display text-base font-bold text-[#0F172A]">
+                    <h2 className="font-display text-base font-bold text-[#0E1117]">
                       {fbData.projects[0]?.displayName || 'ESS-MULTIGAME-NOTIFICATIONS'}
                     </h2>
-                    <p className="font-mono text-xs text-[#64748B]">
+                    <p className="mt-0.5 font-mono text-xs text-[#8E95A9]">
                       Project ID: {fbData.runtimeStatus.projectId} · Sender ID:{' '}
                       {fbData.projects[0]?.projectNumber || '403886749307'}
                     </p>
@@ -360,39 +364,39 @@ export default function AdminsAndSettingsPage() {
             </Card>
 
             <Card padding="p-0" className="overflow-hidden">
-              <div className="border-b border-[#E4E8F0] px-5 py-4">
-                <h3 className="font-display text-base font-bold text-[#0F172A]">
-                  Registered Android Applications ({fbData.projects[0]?.androidApps.length || 0})
+              <div className="border-b border-[#F1F3F9] px-6 py-5">
+                <h3 className="font-display text-base font-bold text-[#0E1117]">
+                  Registered Applications ({fbData.projects[0]?.androidApps.length || 0})
                 </h3>
-                <p className="text-xs text-[#64748B]">
+                <p className="mt-0.5 text-xs text-[#8E95A9]">
                   All titles share one central Firebase project with separate per-game registrations.
                 </p>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-sm">
-                  <thead className="border-b border-[#E4E8F0] bg-[#FAFBFD] text-xs font-semibold text-[#64748B]">
+                  <thead className="border-b border-[#F1F3F9] bg-[#FAFBFD] text-[11.5px] font-medium text-[#8E95A9]">
                     <tr>
-                      <th className="px-5 py-3">Application Name</th>
-                      <th className="px-4 py-3">Android Package ID</th>
-                      <th className="px-4 py-3">Firebase App ID</th>
-                      <th className="px-5 py-3 text-right">Targeting</th>
+                      <th className="px-6 py-3.5">Application Name</th>
+                      <th className="px-4 py-3.5">Package / Bundle ID</th>
+                      <th className="px-4 py-3.5">Firebase App ID</th>
+                      <th className="px-6 py-3.5 text-right">Targeting</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#E4E8F0]">
+                  <tbody className="divide-y divide-[#F1F3F9]">
                     {(fbData.projects[0]?.androidApps || []).map((app) => {
                       const linkedGame = app.gameLinks[0]?.game;
                       return (
-                        <tr key={app.id} className="hover:bg-[#FAFBFD]">
-                          <td className="px-5 py-3 font-semibold text-[#0F172A]">
+                        <tr key={app.id} className="transition-colors hover:bg-[#F8F9FC]">
+                          <td className="px-6 py-3.5 font-semibold text-[#0E1117]">
                             {app.displayName}
                           </td>
-                          <td className="px-4 py-3 font-mono text-xs text-[#475569]">
+                          <td className="px-4 py-3.5 font-mono text-xs text-[#5D657A]">
                             {app.packageName}
                           </td>
-                          <td className="px-4 py-3 font-mono text-xs text-[#334155]">
+                          <td className="px-4 py-3.5 font-mono text-xs text-[#5D657A]">
                             {app.firebaseAppId}
                           </td>
-                          <td className="px-5 py-3 text-right">
+                          <td className="px-6 py-3.5 text-right">
                             <StatusBadge
                               status={linkedGame?.targetingEnabled ? 'ACTIVE' : 'PAUSED'}
                               label={linkedGame?.targetingEnabled ? 'Enabled' : 'Paused'}
@@ -412,9 +416,9 @@ export default function AdminsAndSettingsPage() {
       {/* TAB 3: ACTIVITY LOG */}
       {activeTab === 'activity' && (
         <div className="space-y-4">
-          <Card padding="p-3.5">
+          <Card padding="p-4">
             <div className="relative max-w-md">
-              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#94A3B8]" />
+              <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#8E95A9]" />
               <input
                 value={logSearch}
                 onChange={(e) => {
@@ -422,7 +426,7 @@ export default function AdminsAndSettingsPage() {
                   setLogPage(1);
                 }}
                 placeholder="Filter by action, resource ID, or actor email..."
-                className="h-9 w-full rounded-lg border border-[#CBD5E1] pr-3 pl-9 text-sm"
+                className="h-10 w-full rounded-full border border-[#E2E5F0] bg-[#FAFBFD] pr-4 pl-10 text-xs text-[#0E1117] placeholder:text-[#9DA4B8] focus:border-[#8B92F6] focus:bg-white focus:ring-2 focus:ring-[#EEF0FF]"
               />
             </div>
           </Card>
@@ -439,33 +443,38 @@ export default function AdminsAndSettingsPage() {
             <Card padding="p-0" className="overflow-hidden">
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-sm">
-                  <thead className="border-b border-[#E4E8F0] bg-[#FAFBFD] text-xs font-semibold text-[#64748B]">
+                  <thead className="border-b border-[#F1F3F9] bg-[#FAFBFD] text-[11.5px] font-medium text-[#8E95A9]">
                     <tr>
-                      <th className="px-5 py-3">Action</th>
-                      <th className="px-4 py-3">Actor</th>
-                      <th className="px-4 py-3">Resource</th>
-                      <th className="px-5 py-3 text-right">Time (IST)</th>
+                      <th className="px-6 py-3.5">Action</th>
+                      <th className="px-4 py-3.5">Actor</th>
+                      <th className="px-4 py-3.5">Resource</th>
+                      <th className="px-6 py-3.5 text-right">Time (IST)</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#E4E8F0]">
+                  <tbody className="divide-y divide-[#F1F3F9]">
                     {logs.map((entry) => (
                       <tr
                         key={entry.id}
                         onClick={() => setInspectLog(entry)}
-                        className="cursor-pointer hover:bg-[#FAFBFD]"
+                        className="group cursor-pointer transition-colors hover:bg-[#F8F9FC]"
                       >
-                        <td className="px-5 py-3 font-mono text-xs font-semibold text-[#0F172A]">
+                        <td className="px-6 py-3.5 font-mono text-xs font-semibold text-[#0E1117]">
                           {entry.action}
                         </td>
-                        <td className="px-4 py-3 text-xs">
-                          <p className="font-medium text-[#0F172A]">{entry.actorEmail}</p>
-                          <p className="text-[#64748B]">{humanRoleLabel(entry.actorRole)}</p>
+                        <td className="px-4 py-3.5 text-xs">
+                          <p className="font-medium text-[#0E1117]">{entry.actorEmail}</p>
+                          <p className="mt-0.5 text-[#8E95A9]">{humanRoleLabel(entry.actorRole)}</p>
                         </td>
-                        <td className="px-4 py-3 font-mono text-xs text-[#475569]">
+                        <td className="px-4 py-3.5 font-mono text-xs text-[#5D657A]">
                           {entry.resourceType} · {entry.resourceId.slice(0, 14)}…
                         </td>
-                        <td className="px-5 py-3 text-right font-mono text-xs text-[#64748B] tabular-nums">
-                          {formatIstDateTime(entry.createdAt)}
+                        <td className="px-6 py-3.5 text-right">
+                          <div className="inline-flex items-center gap-2.5">
+                            <span className="font-mono text-xs text-[#8E95A9] tabular-nums">
+                              {formatIstDateTime(entry.createdAt)}
+                            </span>
+                            <CircleActionIcon className="h-7 w-7" />
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -488,30 +497,30 @@ export default function AdminsAndSettingsPage() {
       <Modal open={addOpen} onClose={() => setAddOpen(false)} title="Add Team Member">
         <form onSubmit={handleCreateAdmin} className="space-y-4">
           <div>
-            <label className="mb-1 block text-xs font-semibold text-[#334155]">Full Name *</label>
+            <label className="mb-1.5 block text-xs font-semibold text-[#5D657A]">Full Name *</label>
             <input
               required
               value={formName}
               onChange={(e) => setFormName(e.target.value)}
-              className="h-9 w-full rounded-lg border border-[#CBD5E1] px-3 text-sm"
+              className={MODAL_INPUT_CLS}
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-semibold text-[#334155]">Work Email *</label>
+            <label className="mb-1.5 block text-xs font-semibold text-[#5D657A]">Work Email *</label>
             <input
               required
               type="email"
               value={formEmail}
               onChange={(e) => setFormEmail(e.target.value)}
-              className="h-9 w-full rounded-lg border border-[#CBD5E1] px-3 text-sm"
+              className={MODAL_INPUT_CLS}
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-semibold text-[#334155]">Role *</label>
+            <label className="mb-1.5 block text-xs font-semibold text-[#5D657A]">Role *</label>
             <select
               value={formRole}
               onChange={(e) => setFormRole(e.target.value as AdminRoleCode)}
-              className="h-9 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm"
+              className={MODAL_INPUT_CLS}
             >
               <option value="SUPER_ADMIN">Super Admin</option>
               <option value="ADMIN">Admin</option>
@@ -520,7 +529,7 @@ export default function AdminsAndSettingsPage() {
             </select>
           </div>
           <div>
-            <label className="mb-1 block text-xs font-semibold text-[#334155]">
+            <label className="mb-1.5 block text-xs font-semibold text-[#5D657A]">
               Password * (min 10 characters)
             </label>
             <div className="relative">
@@ -530,13 +539,13 @@ export default function AdminsAndSettingsPage() {
                 type={showPass ? 'text' : 'password'}
                 value={formPassword}
                 onChange={(e) => setFormPassword(e.target.value)}
-                className="h-9 w-full rounded-lg border border-[#CBD5E1] pr-10 pl-3 text-sm"
+                className={`${MODAL_INPUT_CLS} pr-10`}
               />
               <button
                 type="button"
                 onClick={() => setShowPass((v) => !v)}
                 aria-label={showPass ? 'Hide password' : 'Show password'}
-                className="absolute top-1/2 right-2 -translate-y-1/2 p-1 text-[#64748B] cursor-pointer"
+                className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-full p-1.5 text-[#8E95A9] hover:bg-[#ECEEF5] hover:text-[#0E1117] cursor-pointer"
               >
                 {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>
@@ -562,21 +571,21 @@ export default function AdminsAndSettingsPage() {
       >
         <form onSubmit={handleUpdateAdmin} className="space-y-4">
           <div>
-            <label className="mb-1 block text-xs font-semibold text-[#334155]">Full Name</label>
+            <label className="mb-1.5 block text-xs font-semibold text-[#5D657A]">Full Name</label>
             <input
               required
               value={formName}
               onChange={(e) => setFormName(e.target.value)}
-              className="h-9 w-full rounded-lg border border-[#CBD5E1] px-3 text-sm"
+              className={MODAL_INPUT_CLS}
             />
           </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[#334155]">Role</label>
+              <label className="mb-1.5 block text-xs font-semibold text-[#5D657A]">Role</label>
               <select
                 value={formRole}
                 onChange={(e) => setFormRole(e.target.value as AdminRoleCode)}
-                className="h-9 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm"
+                className={MODAL_INPUT_CLS}
               >
                 <option value="SUPER_ADMIN">Super Admin</option>
                 <option value="ADMIN">Admin</option>
@@ -585,11 +594,11 @@ export default function AdminsAndSettingsPage() {
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[#334155]">Status</label>
+              <label className="mb-1.5 block text-xs font-semibold text-[#5D657A]">Status</label>
               <select
                 value={formStatus}
                 onChange={(e) => setFormStatus(e.target.value as 'ACTIVE' | 'DISABLED' | 'LOCKED')}
-                className="h-9 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm"
+                className={MODAL_INPUT_CLS}
               >
                 <option value="ACTIVE">Active</option>
                 <option value="DISABLED">Disabled</option>
@@ -598,7 +607,7 @@ export default function AdminsAndSettingsPage() {
             </div>
           </div>
           <div>
-            <label className="mb-1 block text-xs font-semibold text-[#334155]">
+            <label className="mb-1.5 block text-xs font-semibold text-[#5D657A]">
               Reset Password (optional, leave blank to keep current)
             </label>
             <div className="relative">
@@ -608,13 +617,13 @@ export default function AdminsAndSettingsPage() {
                 value={formPassword}
                 onChange={(e) => setFormPassword(e.target.value)}
                 placeholder="Optional new password"
-                className="h-9 w-full rounded-lg border border-[#CBD5E1] pr-10 pl-3 text-sm"
+                className={`${MODAL_INPUT_CLS} pr-10`}
               />
               <button
                 type="button"
                 onClick={() => setShowPass((v) => !v)}
                 aria-label={showPass ? 'Hide password' : 'Show password'}
-                className="absolute top-1/2 right-2 -translate-y-1/2 p-1 text-[#64748B] cursor-pointer"
+                className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-full p-1.5 text-[#8E95A9] hover:bg-[#ECEEF5] hover:text-[#0E1117] cursor-pointer"
               >
                 {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>
@@ -640,34 +649,34 @@ export default function AdminsAndSettingsPage() {
       >
         {inspectLog && (
           <div className="space-y-4 text-xs">
-            <dl className="divide-y divide-[#E4E8F0] rounded-xl border border-[#E4E8F0] px-4">
-              <div className="flex justify-between py-2.5">
-                <dt className="text-[#64748B]">Actor</dt>
-                <dd className="font-medium text-[#0F172A]">{inspectLog.actorEmail}</dd>
+            <dl className="divide-y divide-[#F1F3F9] rounded-[20px] border border-[#ECEEF5] bg-[#FAFBFD] px-4">
+              <div className="flex justify-between py-3">
+                <dt className="text-[#8E95A9]">Actor</dt>
+                <dd className="font-medium text-[#0E1117]">{inspectLog.actorEmail}</dd>
               </div>
-              <div className="flex justify-between py-2.5">
-                <dt className="text-[#64748B]">Role</dt>
-                <dd className="text-[#0F172A]">{humanRoleLabel(inspectLog.actorRole)}</dd>
+              <div className="flex justify-between py-3">
+                <dt className="text-[#8E95A9]">Role</dt>
+                <dd className="text-[#0E1117]">{humanRoleLabel(inspectLog.actorRole)}</dd>
               </div>
-              <div className="flex justify-between py-2.5">
-                <dt className="text-[#64748B]">Resource</dt>
-                <dd className="font-mono text-[#0F172A]">
+              <div className="flex justify-between gap-3 py-3">
+                <dt className="shrink-0 text-[#8E95A9]">Resource</dt>
+                <dd className="truncate font-mono text-[#0E1117]">
                   {inspectLog.resourceType} ({inspectLog.resourceId})
                 </dd>
               </div>
             </dl>
             {inspectLog.beforeJson !== null && (
               <div>
-                <p className="mb-1.5 font-semibold text-[#64748B]">Before</p>
-                <pre className="overflow-x-auto rounded-xl bg-[#F8FAFC] p-3 font-mono text-[11px] text-[#334155]">
+                <p className="mb-1.5 font-semibold text-[#8E95A9]">Before</p>
+                <pre className="overflow-x-auto rounded-[18px] border border-[#ECEEF5] bg-[#FAFBFD] p-4 font-mono text-[11px] text-[#5D657A]">
                   {JSON.stringify(inspectLog.beforeJson, null, 2)}
                 </pre>
               </div>
             )}
             {inspectLog.afterJson !== null && (
               <div>
-                <p className="mb-1.5 font-semibold text-[#64748B]">After</p>
-                <pre className="overflow-x-auto rounded-xl bg-[#F8FAFC] p-3 font-mono text-[11px] text-[#334155]">
+                <p className="mb-1.5 font-semibold text-[#8E95A9]">After</p>
+                <pre className="overflow-x-auto rounded-[18px] border border-[#ECEEF5] bg-[#FAFBFD] p-4 font-mono text-[11px] text-[#5D657A]">
                   {JSON.stringify(inspectLog.afterJson, null, 2)}
                 </pre>
               </div>

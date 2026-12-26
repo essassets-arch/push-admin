@@ -11,7 +11,7 @@ const inter = Inter({
 
 const jakarta = Plus_Jakarta_Sans({
   subsets: ['latin'],
-  weight: ['500', '600', '700', '800'],
+  weight: ['400', '500', '600', '700', '800'],
   variable: '--font-jakarta',
   display: 'swap',
 });
@@ -25,13 +25,13 @@ const jetbrains = JetBrains_Mono({
 
 export const metadata: Metadata = {
   title: 'ESS Push Notification Center',
-  description: 'Centralized multi-game push notification platform for Emperor Smart Solutions Android games.',
+  description: 'Centralized multi-game push notification platform for Emperor Smart Solutions mobile games.',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className={`${inter.variable} ${jakarta.variable} ${jetbrains.variable}`}>
-      <body className="min-h-screen bg-[#F6F7F9] text-[#0F172A] antialiased">
+      <body className="min-h-screen bg-[#F4F5FA] text-[#0E1117] antialiased selection:bg-[#EEF0FF] selection:text-[#0E1117]">
         {children}
         <CookieConsentBanner />
       </body>

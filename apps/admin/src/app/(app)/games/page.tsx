@@ -16,6 +16,7 @@ import { useAuth } from '@/components/auth/AuthContext';
 import {
   Button,
   Card,
+  CircleActionIcon,
   EmptyState,
   ErrorState,
   Modal,
@@ -28,6 +29,9 @@ import {
 import { ApiError, apiFetch } from '@/lib/api-client';
 import { formatIstDateTime, formatNumber } from '@/lib/format';
 import type { GameListItem, PaginationMeta } from '@/lib/types';
+
+const MODAL_INPUT_CLS =
+  'h-10 w-full rounded-xl border border-[#E2E5F0] bg-[#FAFBFD] px-3.5 text-sm text-[#0E1117] placeholder:text-[#9DA4B8] transition-all focus:border-[#8B92F6] focus:bg-white focus:ring-2 focus:ring-[#EEF0FF]';
 
 export default function GamesPage() {
   const { hasPermission } = useAuth();
@@ -232,7 +236,7 @@ export default function GamesPage() {
     <div>
       <PageHeader
         title="Games"
-        subtitle="Manage all registered Android games, Firebase App IDs, and per-game notification targeting."
+        subtitle="Manage all registered mobile games, Firebase App IDs, and per-game notification targeting."
         breadcrumbs={[{ label: 'Overview', href: '/overview' }, { label: 'Games' }]}
         actions={
           canWrite ? (
@@ -244,16 +248,16 @@ export default function GamesPage() {
       />
 
       {/* Filter Toolbar */}
-      <Card padding="p-3.5" className="mb-5">
+      <Card padding="p-4" className="mb-5">
         <div className="flex flex-col gap-3 md:flex-row md:items-center">
           <div className="relative flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#94A3B8]" />
+            <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#8E95A9]" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search by game name or Android package ID..."
-              className="h-9 w-full rounded-lg border border-[#CBD5E1] bg-white pr-3 pl-9 text-sm text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none"
+              placeholder="Search by game name or package ID..."
+              className="h-10 w-full rounded-full border border-[#E2E5F0] bg-[#FAFBFD] pr-4 pl-10 text-xs text-[#0E1117] placeholder:text-[#9DA4B8] focus:border-[#8B92F6] focus:bg-white focus:ring-2 focus:ring-[#EEF0FF]"
             />
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -264,7 +268,7 @@ export default function GamesPage() {
                 setStatusFilter(e.target.value);
                 setPage(1);
               }}
-              className="h-9 rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm text-[#0F172A]"
+              className="h-10 rounded-full border border-[#E2E5F0] bg-[#FAFBFD] px-3.5 text-xs font-medium text-[#0E1117] focus:border-[#8B92F6] focus:bg-white"
             >
               <option value="">All Statuses</option>
               <option value="ACTIVE">Active</option>
@@ -278,7 +282,7 @@ export default function GamesPage() {
                 setTargetingFilter(e.target.value);
                 setPage(1);
               }}
-              className="h-9 rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm text-[#0F172A]"
+              className="h-10 rounded-full border border-[#E2E5F0] bg-[#FAFBFD] px-3.5 text-xs font-medium text-[#0E1117] focus:border-[#8B92F6] focus:bg-white"
             >
               <option value="">All Targeting</option>
               <option value="true">Targeting Enabled</option>
@@ -296,7 +300,7 @@ export default function GamesPage() {
         <EmptyState
           icon={<Gamepad2 className="h-5 w-5" />}
           title="No matching games found"
-          description="Try clearing your search filters or register a new Android game."
+          description="Try clearing your search filters or register a new mobile game."
           action={
             canWrite ? (
               <Button size="sm" onClick={openAddModal}>
@@ -309,75 +313,75 @@ export default function GamesPage() {
         <Card padding="p-0" className="overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-[#E4E8F0] bg-[#FAFBFD] text-xs font-semibold text-[#64748B]">
+              <thead className="border-b border-[#F1F3F9] bg-[#FAFBFD] text-[11.5px] font-medium text-[#8E95A9]">
                 <tr>
-                  <th className="px-4 py-3">Game &amp; Package ID</th>
-                  <th className="px-3 py-3">Firebase App ID</th>
-                  <th className="px-3 py-3">Status</th>
-                  <th className="px-3 py-3 text-right whitespace-nowrap">Active / Total</th>
-                  <th className="px-3 py-3 text-center">Targeting</th>
-                  <th className="px-4 py-3 text-right">Actions</th>
+                  <th className="px-6 py-3.5">Game &amp; Package ID</th>
+                  <th className="px-4 py-3.5">Firebase App ID</th>
+                  <th className="px-4 py-3.5">Status</th>
+                  <th className="px-4 py-3.5 text-right whitespace-nowrap">Active / Total</th>
+                  <th className="px-4 py-3.5 text-center">Targeting</th>
+                  <th className="px-6 py-3.5 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#E4E8F0]">
+              <tbody className="divide-y divide-[#F1F3F9]">
                 {items.map((g) => (
-                  <tr key={g.id} className="hover:bg-[#FAFBFD]">
-                    <td className="max-w-[260px] px-4 py-3.5">
+                  <tr key={g.id} className="group transition-colors hover:bg-[#F8F9FC]">
+                    <td className="max-w-[270px] px-6 py-4">
                       <Link
                         href={`/games/${g.id}`}
-                        className="block truncate font-semibold text-[#0F172A] hover:text-[#1D4ED8]"
+                        className="block truncate font-semibold text-[#0E1117] transition-colors hover:text-[#4F46E5]"
                         title={g.name}
                       >
                         {g.name}
                       </Link>
                       <div className="mt-0.5 flex items-center gap-1.5">
                         <span
-                          className="max-w-[205px] truncate font-mono text-xs text-[#64748B]"
+                          className="max-w-[205px] truncate font-mono text-xs text-[#8E95A9]"
                           title={g.packageId}
                         >
                           {g.packageId}
                         </span>
-                        <span className="shrink-0 rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[10px] text-[#475569]">
+                        <span className="shrink-0 rounded-full bg-[#F4F5FA] px-2 py-0.5 font-mono text-[10px] font-medium text-[#5D657A]">
                           v{g.currentVersion}
                         </span>
                       </div>
                     </td>
-                    <td className="max-w-[200px] px-3 py-3.5">
+                    <td className="max-w-[210px] px-4 py-4">
                       {g.firebaseAppId ? (
                         <div>
                           <p
-                            className="truncate font-mono text-xs text-[#334155]"
+                            className="truncate font-mono text-xs text-[#5D657A]"
                             title={g.firebaseAppId}
                           >
                             {g.firebaseAppId}
                           </p>
                           <p
-                            className="truncate text-[11px] text-[#64748B]"
+                            className="mt-0.5 truncate text-[11px] text-[#8E95A9]"
                             title={g.firebaseProjectId || ''}
                           >
                             {g.firebaseProjectId}
                           </p>
                         </div>
                       ) : (
-                        <span className="text-xs text-[#B45309]">Not linked</span>
+                        <span className="text-xs font-medium text-[#B45309]">Not linked</span>
                       )}
                     </td>
-                    <td className="px-3 py-3.5 whitespace-nowrap">
+                    <td className="px-4 py-4 whitespace-nowrap">
                       <StatusBadge status={g.status} />
-                      <p className="mt-1 font-mono text-[11px] text-[#94A3B8]">
+                      <p className="mt-1 font-mono text-[11px] text-[#8E95A9]">
                         {g.lastActivityAt ? formatIstDateTime(g.lastActivityAt) : 'No activity yet'}
                       </p>
                     </td>
-                    <td className="px-3 py-3.5 text-right font-mono text-xs whitespace-nowrap tabular-nums">
-                      <span className="font-semibold text-[#0F172A]">
+                    <td className="px-4 py-4 text-right font-mono text-xs whitespace-nowrap tabular-nums">
+                      <span className="font-semibold text-[#0E1117]">
                         {formatNumber(g.activeTokens ?? g.activeTokenCount ?? 0)}
                       </span>
-                      <span className="mx-1 text-[#94A3B8]">/</span>
-                      <span className="text-[#64748B]">
+                      <span className="mx-1.5 text-[#CBD1E0]">/</span>
+                      <span className="text-[#8E95A9]">
                         {formatNumber(g.registeredInstallations ?? g.totalInstallations ?? 0)}
                       </span>
                     </td>
-                    <td className="px-3 py-3.5 text-center">
+                    <td className="px-4 py-4 text-center">
                       <button
                         type="button"
                         role="switch"
@@ -386,45 +390,45 @@ export default function GamesPage() {
                         disabled={!canWrite || togglingId === g.id}
                         onClick={() => void handleToggleTargeting(g)}
                         className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
-                          g.targetingEnabled ? 'bg-[#15803D]' : 'bg-[#CBD5E1]'
+                          g.targetingEnabled ? 'bg-[#111318]' : 'bg-[#DFE3EF]'
                         }`}
                       >
                         <span
-                          className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                          className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
                             g.targetingEnabled ? 'translate-x-6' : 'translate-x-1'
                           }`}
                         />
                       </button>
                     </td>
-                    <td className="px-4 py-3.5 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1">
-                        <Link href={`/games/${g.id}`}>
-                          <Button variant="secondary" size="sm">
-                            Details
-                          </Button>
-                        </Link>
+                    <td className="px-6 py-4 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1.5">
                         {canWrite && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
+                          <button
+                            type="button"
                             aria-label={`Edit ${g.name}`}
                             onClick={() => openEditModal(g)}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[#EAECF4] bg-white text-[#5D657A] transition-colors hover:border-[#D5DAE8] hover:bg-[#F4F5FA] hover:text-[#0E1117] cursor-pointer"
                           >
                             <Edit3 className="h-3.5 w-3.5" />
-                          </Button>
+                          </button>
                         )}
                         {g.targetingEnabled && hasPermission('campaigns:write') && (
-                          <Link href={`/send?gameId=${g.id}`}>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              title="Send push to this game"
-                              aria-label={`Send push to ${g.name}`}
-                            >
-                              <Send className="h-3.5 w-3.5 text-[#1D4ED8]" />
-                            </Button>
+                          <Link
+                            href={`/send?gameId=${g.id}`}
+                            title="Send push to this game"
+                            aria-label={`Send push to ${g.name}`}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[#DCE0FE] bg-[#F6F7FF] text-[#4F46E5] transition-colors hover:bg-[#EEF0FF]"
+                          >
+                            <Send className="h-3.5 w-3.5" />
                           </Link>
                         )}
+                        <Link
+                          href={`/games/${g.id}`}
+                          aria-label={`Inspect ${g.name}`}
+                          className="inline-flex"
+                        >
+                          <CircleActionIcon />
+                        </Link>
                       </div>
                     </td>
                   </tr>
@@ -447,12 +451,12 @@ export default function GamesPage() {
         open={addOpen}
         onClose={() => setAddOpen(false)}
         title="Register New Game"
-        description="Add a new Android game to the central notification engine without any code changes."
+        description="Add a new game to the central notification engine without any code changes."
       >
         <form onSubmit={handleCreateGame} className="space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[#334155]">Game Name *</label>
+              <label className="mb-1.5 block text-xs font-semibold text-[#5D657A]">Game Name *</label>
               <input
                 required
                 value={formName}
@@ -469,11 +473,11 @@ export default function GamesPage() {
                   }
                 }}
                 placeholder="e.g. Ludo Vibe"
-                className="h-9 w-full rounded-lg border border-[#CBD5E1] px-3 text-sm"
+                className={MODAL_INPUT_CLS}
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[#334155]">
+              <label className="mb-1.5 block text-xs font-semibold text-[#5D657A]">
                 Unique Slug *
               </label>
               <input
@@ -481,13 +485,13 @@ export default function GamesPage() {
                 value={formSlug}
                 onChange={(e) => setFormSlug(e.target.value)}
                 placeholder="e.g. ludo_vibe"
-                className="h-9 w-full rounded-lg border border-[#CBD5E1] px-3 font-mono text-sm"
+                className={`${MODAL_INPUT_CLS} font-mono`}
               />
             </div>
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-[#334155]">
+            <label className="mb-1.5 block text-xs font-semibold text-[#5D657A]">
               Android Package ID *
             </label>
             <input
@@ -495,37 +499,37 @@ export default function GamesPage() {
               value={formPackageId}
               onChange={(e) => setFormPackageId(e.target.value)}
               placeholder="com.emperorsmartsolutions.ludovibe"
-              className="h-9 w-full rounded-lg border border-[#CBD5E1] px-3 font-mono text-sm"
+              className={`${MODAL_INPUT_CLS} font-mono`}
             />
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-[#334155]">
+            <label className="mb-1.5 block text-xs font-semibold text-[#5D657A]">
               Firebase Android App ID (optional)
             </label>
             <input
               value={formFirebaseAppId}
               onChange={(e) => setFormFirebaseAppId(e.target.value)}
               placeholder="1:403886749307:android:..."
-              className="h-9 w-full rounded-lg border border-[#CBD5E1] px-3 font-mono text-sm"
+              className={`${MODAL_INPUT_CLS} font-mono`}
             />
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[#334155]">Version</label>
+              <label className="mb-1.5 block text-xs font-semibold text-[#5D657A]">Version</label>
               <input
                 value={formVersion}
                 onChange={(e) => setFormVersion(e.target.value)}
-                className="h-9 w-full rounded-lg border border-[#CBD5E1] px-3 font-mono text-sm"
+                className={`${MODAL_INPUT_CLS} font-mono`}
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[#334155]">Status</label>
+              <label className="mb-1.5 block text-xs font-semibold text-[#5D657A]">Status</label>
               <select
                 value={formStatus}
                 onChange={(e) => setFormStatus(e.target.value as 'ACTIVE' | 'PAUSED' | 'DRAFT')}
-                className="h-9 w-full rounded-lg border border-[#CBD5E1] px-3 text-sm"
+                className={MODAL_INPUT_CLS}
               >
                 <option value="DRAFT">Draft</option>
                 <option value="ACTIVE">Active</option>
@@ -533,22 +537,22 @@ export default function GamesPage() {
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[#334155]">Deep-Link Scheme</label>
+              <label className="mb-1.5 block text-xs font-semibold text-[#5D657A]">Deep-Link Scheme</label>
               <input
                 value={formDeepLinkScheme}
                 onChange={(e) => setFormDeepLinkScheme(e.target.value)}
                 placeholder="ludovibe"
-                className="h-9 w-full rounded-lg border border-[#CBD5E1] px-3 font-mono text-sm"
+                className={`${MODAL_INPUT_CLS} font-mono`}
               />
             </div>
           </div>
 
-          <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-[#E4E8F0] bg-[#FAFBFD] p-3 text-xs text-[#334155]">
+          <label className="flex cursor-pointer items-center gap-2.5 rounded-2xl border border-[#ECEEF5] bg-[#FAFBFD] p-3.5 text-xs text-[#5D657A]">
             <input
               type="checkbox"
               checked={formTargeting}
               onChange={(e) => setFormTargeting(e.target.checked)}
-              className="h-4 w-4 accent-[#1D4ED8]"
+              className="h-4 w-4 accent-[#111318]"
             />
             Enable notification campaign targeting immediately (keep off for draft/unreleased games)
           </label>
@@ -573,29 +577,29 @@ export default function GamesPage() {
       >
         <form onSubmit={handleUpdateGame} className="space-y-4">
           <div>
-            <label className="mb-1 block text-xs font-semibold text-[#334155]">Game Name</label>
+            <label className="mb-1.5 block text-xs font-semibold text-[#5D657A]">Game Name</label>
             <input
               required
               value={formName}
               onChange={(e) => setFormName(e.target.value)}
-              className="h-9 w-full rounded-lg border border-[#CBD5E1] px-3 text-sm"
+              className={MODAL_INPUT_CLS}
             />
           </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[#334155]">Current Version</label>
+              <label className="mb-1.5 block text-xs font-semibold text-[#5D657A]">Current Version</label>
               <input
                 value={formVersion}
                 onChange={(e) => setFormVersion(e.target.value)}
-                className="h-9 w-full rounded-lg border border-[#CBD5E1] px-3 font-mono text-sm"
+                className={`${MODAL_INPUT_CLS} font-mono`}
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[#334155]">Status</label>
+              <label className="mb-1.5 block text-xs font-semibold text-[#5D657A]">Status</label>
               <select
                 value={formStatus}
                 onChange={(e) => setFormStatus(e.target.value as 'ACTIVE' | 'PAUSED' | 'DRAFT')}
-                className="h-9 w-full rounded-lg border border-[#CBD5E1] px-3 text-sm"
+                className={MODAL_INPUT_CLS}
               >
                 <option value="ACTIVE">Active</option>
                 <option value="PAUSED">Paused</option>
@@ -605,32 +609,32 @@ export default function GamesPage() {
           </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[#334155]">
-                Android Notification Channel
+              <label className="mb-1.5 block text-xs font-semibold text-[#5D657A]">
+                Notification Channel
               </label>
               <input
                 value={formChannelId}
                 onChange={(e) => setFormChannelId(e.target.value)}
-                className="h-9 w-full rounded-lg border border-[#CBD5E1] px-3 font-mono text-sm"
+                className={`${MODAL_INPUT_CLS} font-mono`}
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[#334155]">
+              <label className="mb-1.5 block text-xs font-semibold text-[#5D657A]">
                 Deep-Link Scheme
               </label>
               <input
                 value={formDeepLinkScheme}
                 onChange={(e) => setFormDeepLinkScheme(e.target.value)}
-                className="h-9 w-full rounded-lg border border-[#CBD5E1] px-3 font-mono text-sm"
+                className={`${MODAL_INPUT_CLS} font-mono`}
               />
             </div>
           </div>
-          <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-[#E4E8F0] bg-[#FAFBFD] p-3 text-xs text-[#334155]">
+          <label className="flex cursor-pointer items-center gap-2.5 rounded-2xl border border-[#ECEEF5] bg-[#FAFBFD] p-3.5 text-xs text-[#5D657A]">
             <input
               type="checkbox"
               checked={formTargeting}
               onChange={(e) => setFormTargeting(e.target.checked)}
-              className="h-4 w-4 accent-[#1D4ED8]"
+              className="h-4 w-4 accent-[#111318]"
             />
             Allow this game to receive notification campaigns
           </label>
@@ -657,18 +661,18 @@ export default function GamesPage() {
       >
         {createdKeyModal && (
           <div className="space-y-4">
-            <div className="flex items-start gap-2.5 rounded-xl border border-[#FDE68A] bg-[#FEF3C7] p-3 text-xs text-[#92400E]">
+            <div className="flex items-start gap-2.5 rounded-2xl border border-[#FDE8C0] bg-[#FFF8EB] p-3.5 text-xs text-[#92400E]">
               <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
               <span>Copy and store this key pair now. Once you close this window, the secret cannot be viewed again.</span>
             </div>
-            <div className="space-y-2.5 rounded-xl border border-[#E4E8F0] bg-[#F8FAFC] p-3.5 font-mono text-xs">
+            <div className="space-y-2.5 rounded-2xl border border-[#ECEEF5] bg-[#FAFBFD] p-4 font-mono text-xs">
               <div>
-                <p className="text-[11px] font-sans font-semibold text-[#64748B]">Key ID</p>
-                <p className="mt-0.5 break-all text-[#0F172A]">{createdKeyModal.keyId}</p>
+                <p className="font-sans text-[11px] font-semibold text-[#8E95A9]">Key ID</p>
+                <p className="mt-0.5 break-all text-[#0E1117]">{createdKeyModal.keyId}</p>
               </div>
-              <div className="border-t border-[#E4E8F0] pt-2">
-                <p className="text-[11px] font-sans font-semibold text-[#64748B]">Signing Secret</p>
-                <p className="mt-0.5 break-all text-[#0F172A]">{createdKeyModal.secretPlaintext}</p>
+              <div className="border-t border-[#ECEEF5] pt-2.5">
+                <p className="font-sans text-[11px] font-semibold text-[#8E95A9]">Signing Secret</p>
+                <p className="mt-0.5 break-all text-[#0E1117]">{createdKeyModal.secretPlaintext}</p>
               </div>
             </div>
             <div className="flex justify-end gap-2">

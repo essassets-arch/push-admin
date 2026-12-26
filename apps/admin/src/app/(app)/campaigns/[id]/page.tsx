@@ -16,6 +16,7 @@ import { useAuth } from '@/components/auth/AuthContext';
 import {
   Button,
   Card,
+  CircleActionIcon,
   ConfirmDialog,
   EmptyState,
   ErrorState,
@@ -87,7 +88,6 @@ export default function CampaignDetailPage() {
     void loadCampaign();
   }, [loadCampaign]);
 
-  // Live auto-refresh every 2.5s while the campaign is Queued or Sending so Completed state updates immediately
   const isInFlight = campaign?.status === 'QUEUED' || campaign?.status === 'PROCESSING';
   useEffect(() => {
     if (!isInFlight) return;
@@ -111,7 +111,8 @@ export default function CampaignDetailPage() {
         pushToast({
           type: 'info',
           title: 'Campaign already finished',
-          message: 'This campaign completed sending before cancel was requested. Status has been refreshed.',
+          message:
+            'This campaign completed sending before cancel was requested. Status has been refreshed.',
         });
       } else {
         pushToast({
@@ -162,6 +163,11 @@ export default function CampaignDetailPage() {
     hasPermission('campaigns:cancel') &&
     ['DRAFT', 'SCHEDULED', 'QUEUED', 'PROCESSING'].includes(campaign.status);
 
+  const acceptPct =
+    campaign.submittedCount > 0
+      ? Math.round((campaign.fcmAcceptedCount / campaign.submittedCount) * 100)
+      : 0;
+
   return (
     <div>
       <PageHeader
@@ -204,7 +210,7 @@ export default function CampaignDetailPage() {
         <StatCard
           label="Accepted by Firebase"
           value={formatNumber(campaign.fcmAcceptedCount)}
-          meta="Confirmed by Firebase servers"
+          meta={`${acceptPct}% acceptance rate`}
           accent="success"
           icon={<CheckCircle2 className="h-4 w-4" />}
         />
@@ -228,78 +234,103 @@ export default function CampaignDetailPage() {
       <div className="mb-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card>
           <div className="flex items-center justify-between gap-2">
-            <h2 className="font-display text-base font-bold text-[#0F172A]">Message Summary</h2>
-            <span className="rounded-full bg-[#EFF6FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#1D4ED8]">
+            <h2 className="font-display text-base font-bold text-[#0E1117]">Message Summary</h2>
+            <span className="rounded-full bg-[#EEF0FF] px-3 py-1 text-[11px] font-semibold text-[#4F46E5]">
               {humanStatusLabel(campaign.notificationType || 'TEXT')}
             </span>
           </div>
-          <dl className="mt-4 divide-y divide-[#E4E8F0] text-sm">
-            <div className="py-2.5">
-              <dt className="text-xs font-semibold text-[#64748B]">Title</dt>
-              <dd className="mt-0.5 font-medium text-[#0F172A]">{campaign.title}</dd>
+
+          {/* Pillio Hatched Acceptance Bar */}
+          {campaign.submittedCount > 0 && (
+            <div className="mt-4 rounded-[18px] border border-[#ECEEF5] bg-[#FAFBFD] p-3.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-[#5D657A]">Delivery Acceptance Progress</span>
+                <span className="font-mono font-semibold text-[#0E1117] tabular-nums">
+                  {acceptPct}%
+                </span>
+              </div>
+              <div className="ess-hatched-track mt-2 h-2.5 w-full overflow-hidden rounded-full">
+                <div
+                  className={`h-full rounded-full transition-all ${
+                    campaign.failedCount > 0 && acceptPct < 60 ? 'bg-[#F49090]' : 'bg-[#9BA0F9]'
+                  }`}
+                  style={{ width: `${Math.min(100, Math.max(2, acceptPct))}%` }}
+                />
+              </div>
             </div>
-            <div className="py-2.5">
-              <dt className="text-xs font-semibold text-[#64748B]">Body</dt>
-              <dd className="mt-0.5 text-[#334155]">{campaign.body}</dd>
+          )}
+
+          <dl className="mt-4 divide-y divide-[#F1F3F9] text-sm">
+            <div className="py-3">
+              <dt className="text-xs font-medium text-[#8E95A9]">Title</dt>
+              <dd className="mt-0.5 font-semibold text-[#0E1117]">{campaign.title}</dd>
+            </div>
+            <div className="py-3">
+              <dt className="text-xs font-medium text-[#8E95A9]">Body</dt>
+              <dd className="mt-0.5 text-[#5D657A]">{campaign.body}</dd>
             </div>
             {campaign.imageUrl && (
-              <div className="py-2.5">
-                <dt className="mb-1.5 text-xs font-semibold text-[#64748B]">Promotional Image</dt>
+              <div className="py-3">
+                <dt className="mb-1.5 text-xs font-medium text-[#8E95A9]">Promotional Image</dt>
                 <dd className="space-y-1.5">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={campaign.imageUrl}
                     alt="Campaign banner"
                     referrerPolicy="no-referrer"
-                    className="aspect-[2/1] max-h-40 w-full rounded-lg border border-[#E4E8F0] object-cover"
+                    className="aspect-[2/1] max-h-40 w-full rounded-2xl border border-[#ECEEF5] object-cover"
                   />
-                  <p className="truncate font-mono text-[11px] text-[#64748B]">
+                  <p className="truncate font-mono text-[11px] text-[#8E95A9]">
                     {campaign.imageUrl}
                   </p>
                 </dd>
               </div>
             )}
-            <div className="flex justify-between py-2.5 text-xs">
-              <dt className="text-[#64748B]">Category / Priority</dt>
-              <dd className="font-medium text-[#0F172A]">
+            <div className="flex justify-between py-3 text-xs">
+              <dt className="text-[#8E95A9]">Category / Priority</dt>
+              <dd className="font-semibold text-[#0E1117]">
                 {campaign.category} · {campaign.priority}
               </dd>
             </div>
-            <div className="flex justify-between gap-4 py-2.5 text-xs">
-              <dt className="shrink-0 text-[#64748B]">Click URL / Deep Link</dt>
-              <dd className="truncate font-mono text-[#0F172A]">
+            <div className="flex justify-between gap-4 py-3 text-xs">
+              <dt className="shrink-0 text-[#8E95A9]">Click URL / Deep Link</dt>
+              <dd className="truncate font-mono text-[#0E1117]">
                 {campaign.clickUrl || campaign.deepLink || '—'}
               </dd>
             </div>
-            <div className="flex justify-between py-2.5 text-xs">
-              <dt className="text-[#64748B]">Submitted At (IST)</dt>
-              <dd className="font-mono text-[#475569]">{formatIstDateTime(campaign.submittedAt)}</dd>
+            <div className="flex justify-between py-3 text-xs">
+              <dt className="text-[#8E95A9]">Submitted At (IST)</dt>
+              <dd className="font-mono text-[#5D657A]">{formatIstDateTime(campaign.submittedAt)}</dd>
             </div>
           </dl>
         </Card>
 
         <Card>
-          <h2 className="font-display text-base font-bold text-[#0F172A]">
+          <h2 className="font-display text-base font-bold text-[#0E1117]">
             Targeted Games ({campaign.targets.length})
           </h2>
-          <div className="mt-3 max-h-60 divide-y divide-[#E4E8F0] overflow-y-auto">
+          <div className="mt-4 max-h-72 space-y-2 overflow-y-auto pr-1">
             {campaign.targets.map((t) => (
-              <div key={t.id} className="flex items-center justify-between py-2.5 text-xs">
-                <div>
-                  <Link
-                    href={`/games/${t.game.id}`}
-                    className="font-semibold text-[#0F172A] hover:text-[#1D4ED8]"
-                  >
+              <Link
+                key={t.id}
+                href={`/games/${t.game.id}`}
+                className="group flex items-center justify-between rounded-[18px] border border-[#ECEEF5] bg-[#FAFBFD] px-4 py-3 text-xs transition-all hover:border-[#D7DCF4] hover:bg-white"
+              >
+                <div className="min-w-0 pr-2">
+                  <p className="truncate font-semibold text-[#0E1117] group-hover:text-[#4F46E5]">
                     {t.game.name}
-                  </Link>
-                  <p className="font-mono text-[11px] text-[#64748B]">
+                  </p>
+                  <p className="mt-0.5 truncate font-mono text-[11px] text-[#8E95A9]">
                     {t.topicName || t.game.packageId}
                   </p>
                 </div>
-                <span className="font-mono text-xs text-[#475569] tabular-nums">
-                  Est. {formatNumber(t.estimatedInstallations)}
-                </span>
-              </div>
+                <div className="flex shrink-0 items-center gap-2.5">
+                  <span className="font-mono text-xs font-medium text-[#5D657A] tabular-nums">
+                    Est. {formatNumber(t.estimatedInstallations)}
+                  </span>
+                  <CircleActionIcon className="h-7 w-7" />
+                </div>
+              </Link>
             ))}
           </div>
         </Card>
@@ -307,10 +338,10 @@ export default function CampaignDetailPage() {
 
       {/* Per-Delivery Audit Log */}
       <Card padding="p-0" className="overflow-hidden">
-        <div className="flex flex-col justify-between gap-3 border-b border-[#E4E8F0] px-5 py-4 sm:flex-row sm:items-center">
+        <div className="flex flex-col justify-between gap-3 border-b border-[#F1F3F9] px-6 py-5 sm:flex-row sm:items-center">
           <div>
-            <h2 className="font-display text-base font-bold text-[#0F172A]">Delivery Records</h2>
-            <p className="text-xs text-[#64748B]">
+            <h2 className="font-display text-base font-bold text-[#0E1117]">Delivery Records</h2>
+            <p className="mt-0.5 text-xs text-[#8E95A9]">
               Individual device or topic attempts with error classification and retry lineage.
             </p>
           </div>
@@ -321,7 +352,7 @@ export default function CampaignDetailPage() {
               setDelStatusFilter(e.target.value);
               setDelPage(1);
             }}
-            className="h-8 rounded-lg border border-[#CBD5E1] bg-white px-2.5 text-xs"
+            className="h-9 rounded-full border border-[#E2E5F0] bg-[#FAFBFD] px-3.5 text-xs font-medium text-[#0E1117] focus:border-[#8B92F6] focus:bg-white"
           >
             <option value="">All Delivery Statuses</option>
             <option value="FCM_ACCEPTED">Accepted by Firebase</option>
@@ -344,34 +375,34 @@ export default function CampaignDetailPage() {
           <>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
-                <thead className="border-b border-[#E4E8F0] bg-[#FAFBFD] text-xs font-semibold text-[#64748B]">
+                <thead className="border-b border-[#F1F3F9] bg-[#FAFBFD] text-[11.5px] font-medium text-[#8E95A9]">
                   <tr>
-                    <th className="px-5 py-3">Game & Target</th>
-                    <th className="px-4 py-3">Status</th>
-                    <th className="px-4 py-3">Attempt</th>
-                    <th className="px-4 py-3">Diagnostics</th>
-                    <th className="px-5 py-3 text-right">Time (IST)</th>
+                    <th className="px-6 py-3.5">Game &amp; Target</th>
+                    <th className="px-4 py-3.5">Status</th>
+                    <th className="px-4 py-3.5">Attempt</th>
+                    <th className="px-4 py-3.5">Diagnostics</th>
+                    <th className="px-6 py-3.5 text-right">Time (IST)</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#E4E8F0]">
+                <tbody className="divide-y divide-[#F1F3F9]">
                   {deliveries.map((d) => (
-                    <tr key={d.id} className="hover:bg-[#FAFBFD]">
-                      <td className="px-5 py-3">
+                    <tr key={d.id} className="transition-colors hover:bg-[#F8F9FC]">
+                      <td className="px-6 py-3.5">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <p className="font-semibold text-[#0F172A]">{d.game.name}</p>
+                          <p className="font-semibold text-[#0E1117]">{d.game.name}</p>
                           {d.installation?.platform && (
                             <span
-                              className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                                 d.installation.platform === 'IOS'
-                                  ? 'bg-[#EEF2FF] text-[#4338CA]'
-                                  : 'bg-[#ECFDF5] text-[#15803D]'
+                                  ? 'bg-[#111318] text-white'
+                                  : 'bg-[#EDFBF3] text-[#15803D]'
                               }`}
                             >
                               {d.installation.platform === 'IOS' ? 'iOS' : 'Android'}
                             </span>
                           )}
                         </div>
-                        <p className="font-mono text-[11px] text-[#64748B]">
+                        <p className="mt-0.5 font-mono text-[11px] text-[#8E95A9]">
                           {d.deliveryChannel === 'TOPIC'
                             ? `Topic: ${d.topicName}`
                             : [d.installation?.deviceModel, d.installation?.fcmTokenMasked || 'Device']
@@ -379,22 +410,22 @@ export default function CampaignDetailPage() {
                                 .join(' · ')}
                         </p>
                       </td>
-                      <td className="px-4 py-3">
+                      <td className="px-4 py-3.5">
                         <StatusBadge status={d.status} />
                       </td>
-                      <td className="px-4 py-3 font-mono text-xs text-[#475569]">
+                      <td className="px-4 py-3.5 font-mono text-xs text-[#5D657A]">
                         #{d.attemptCount}
                         {d.retryOfDeliveryId && (
-                          <span className="ml-1.5 rounded bg-[#EFF6FF] px-1.5 py-0.5 text-[10px] text-[#1D4ED8]">
+                          <span className="ml-1.5 rounded-full bg-[#EEF0FF] px-2 py-0.5 text-[10px] font-semibold text-[#4F46E5]">
                             Retry
                           </span>
                         )}
                       </td>
-                      <td className="px-4 py-3 text-xs">
+                      <td className="px-4 py-3.5 text-xs">
                         {d.errorCode ? (
                           <div>
-                            <p className="font-mono font-semibold text-[#B91C1C]">{d.errorCode}</p>
-                            <p className="max-w-xs truncate text-[#64748B]">{d.errorMessage}</p>
+                            <p className="font-mono font-semibold text-[#DC2626]">{d.errorCode}</p>
+                            <p className="max-w-xs truncate text-[#8E95A9]">{d.errorMessage}</p>
                           </div>
                         ) : (
                           <span className="font-mono text-[11px] text-[#15803D]">
@@ -402,7 +433,7 @@ export default function CampaignDetailPage() {
                           </span>
                         )}
                       </td>
-                      <td className="px-5 py-3 text-right font-mono text-xs text-[#475569] tabular-nums">
+                      <td className="px-6 py-3.5 text-right font-mono text-xs text-[#5D657A] tabular-nums">
                         {formatIstDateTime(d.sentAt || d.createdAt)}
                       </td>
                     </tr>

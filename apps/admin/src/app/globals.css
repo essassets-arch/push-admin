@@ -1,31 +1,39 @@
 @import "tailwindcss";
 
 :root {
-  --sidebar-bg: #0b1528;
-  --sidebar-surface: #12203a;
-  --sidebar-border: #1e3050;
-  --sidebar-text: #cbd5e1;
-  --sidebar-text-active: #ffffff;
+  /* Serene Pearl-Lavender Studio Canvas & Light Sidebar (Pillio + Notify inspired) */
+  --sidebar-bg: #fafbfd;
+  --sidebar-surface: #ffffff;
+  --sidebar-border: #eceef5;
+  --sidebar-text: #5d657a;
+  --sidebar-text-active: #0e1117;
 
-  --canvas-bg: #f6f7f9;
+  --canvas-bg: #f4f5fa;
   --surface-card: #ffffff;
-  --border-subtle: #e4e8f0;
+  --surface-subtle: #f8f9fc;
+  --border-subtle: #eceef5;
+  --border-input: #e2e5f0;
 
-  --text-primary: #0f172a;
-  --text-secondary: #475569;
+  --text-primary: #0e1117;
+  --text-secondary: #5d657a;
+  --text-muted: #8e95a9;
 
-  --brand-primary: #1d4ed8;
-  --brand-primary-hover: #1e40af;
-  --brand-soft: #eff6ff;
+  /* Signature Obsidian Primary CTA + Periwinkle Selection Accent */
+  --brand-obsidian: #111318;
+  --brand-obsidian-hover: #252936;
+  --brand-periwinkle: #7c83f7;
+  --brand-periwinkle-soft: #eef0ff;
+  --brand-periwinkle-border: #8b92f6;
 
+  /* Soft Pastel Semantic Tones */
   --status-success: #15803d;
-  --status-success-bg: #dcfce7;
+  --status-success-bg: #edfbf3;
   --status-warning: #b45309;
-  --status-warning-bg: #fef3c7;
+  --status-warning-bg: #fff8eb;
   --status-danger: #b91c1c;
-  --status-danger-bg: #fee2e2;
-  --status-info: #0369a1;
-  --status-info-bg: #e0f2fe;
+  --status-danger-bg: #fef2f2;
+  --status-info: #4f46e5;
+  --status-info-bg: #eef0ff;
 }
 
 @theme inline {
@@ -46,6 +54,7 @@ body {
   color: var(--text-primary);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 .font-display {
@@ -56,10 +65,37 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* Custom crisp scrollbar for sidebar and tables */
+/* Signature Pillio hatched progress track */
+.ess-hatched-track {
+  background-color: #f3f4fa;
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent,
+    transparent 5px,
+    rgba(148, 156, 184, 0.16) 5px,
+    rgba(148, 156, 184, 0.16) 7px
+  );
+}
+
+/* Subtle lavender atmospheric halo for login & hero highlights */
+.ess-pearl-glow {
+  background:
+    radial-gradient(circle at 18% 20%, rgba(139, 146, 246, 0.18), transparent 46%),
+    radial-gradient(circle at 85% 82%, rgba(180, 184, 248, 0.2), transparent 48%),
+    #f4f5fa;
+}
+
+/* Subtle polished inputs across forms */
+input:focus,
+select:focus,
+textarea:focus {
+  outline: none;
+}
+
+/* Crisp minimalist scrollbar */
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
@@ -67,10 +103,10 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
+  background: #d5dae8;
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: #aeb6cc;
 }

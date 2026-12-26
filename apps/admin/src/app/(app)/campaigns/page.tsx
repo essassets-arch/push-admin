@@ -3,11 +3,12 @@
 import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { History, RotateCcw, Search, Send } from 'lucide-react';
+import { History, Plus, RotateCcw, Search, Send } from 'lucide-react';
 import { useAuth } from '@/components/auth/AuthContext';
 import {
   Button,
   Card,
+  CircleActionIcon,
   EmptyState,
   ErrorState,
   PageHeader,
@@ -18,6 +19,9 @@ import {
 import { apiFetch } from '@/lib/api-client';
 import { formatIstDateTime, formatNumber, humanStatusLabel } from '@/lib/format';
 import type { CampaignListItem, GameListItem, PaginationMeta } from '@/lib/types';
+
+const FILTER_CLS =
+  'h-10 rounded-full border border-[#E2E5F0] bg-[#FAFBFD] px-3.5 text-xs font-medium text-[#0E1117] transition-all focus:border-[#8B92F6] focus:bg-white focus:ring-2 focus:ring-[#EEF0FF]';
 
 function CampaignsContent() {
   const searchParams = useSearchParams();
@@ -111,22 +115,23 @@ function CampaignsContent() {
           hasPermission('campaigns:write') ? (
             <Link href="/send">
               <Button>
-                <Send className="h-4 w-4" /> New Campaign
+                <Plus className="h-4 w-4" /> New Campaign
               </Button>
             </Link>
           ) : undefined
         }
       />
 
-      <Card padding="p-3.5" className="mb-5">
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
+      {/* Pillio Filter Toolbar */}
+      <Card padding="p-4" className="mb-5">
+        <div className="grid grid-cols-1 gap-2.5 md:grid-cols-12">
           <div className="relative md:col-span-3">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#94A3B8]" />
+            <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#8E95A9]" />
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search campaign name or title..."
-              className="h-9 w-full rounded-lg border border-[#CBD5E1] pr-3 pl-9 text-sm"
+              className="h-10 w-full rounded-full border border-[#E2E5F0] bg-[#FAFBFD] pr-4 pl-10 text-xs text-[#0E1117] placeholder:text-[#9DA4B8] focus:border-[#8B92F6] focus:bg-white focus:ring-2 focus:ring-[#EEF0FF]"
             />
           </div>
           <select
@@ -136,7 +141,7 @@ function CampaignsContent() {
               setNotificationType(e.target.value);
               setPage(1);
             }}
-            className="h-9 rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm md:col-span-2"
+            className={`${FILTER_CLS} md:col-span-2`}
           >
             <option value="">All Types</option>
             <option value="TEXT">Normal Text</option>
@@ -150,7 +155,7 @@ function CampaignsContent() {
               setStatus(e.target.value);
               setPage(1);
             }}
-            className="h-9 rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm md:col-span-2"
+            className={`${FILTER_CLS} md:col-span-2`}
           >
             <option value="">All Statuses</option>
             <option value="DRAFT">Draft</option>
@@ -169,7 +174,7 @@ function CampaignsContent() {
               setTargetMode(e.target.value);
               setPage(1);
             }}
-            className="h-9 rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm md:col-span-2"
+            className={`${FILTER_CLS} md:col-span-2`}
           >
             <option value="">All Modes</option>
             <option value="SINGLE_GAME">Single Game</option>
@@ -186,7 +191,7 @@ function CampaignsContent() {
               setGameId(e.target.value);
               setPage(1);
             }}
-            className="h-9 rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm md:col-span-3"
+            className={`${FILTER_CLS} md:col-span-3`}
           >
             <option value="">All Games</option>
             {games.map((g) => (
@@ -221,81 +226,95 @@ function CampaignsContent() {
         <Card padding="p-0" className="overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-[#E4E8F0] bg-[#FAFBFD] text-xs font-semibold text-[#64748B]">
+              <thead className="border-b border-[#F1F3F9] bg-[#FAFBFD] text-[11.5px] font-medium text-[#8E95A9]">
                 <tr>
-                  <th className="px-5 py-3">Campaign</th>
-                  <th className="px-4 py-3">Target Games</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3 text-right">Accepted / Failed</th>
-                  <th className="px-4 py-3 text-right">Displayed / Opened</th>
-                  <th className="px-5 py-3 text-right">Submitted (IST)</th>
+                  <th className="px-6 py-3.5">Campaign</th>
+                  <th className="px-4 py-3.5">Target Games</th>
+                  <th className="px-4 py-3.5">Status</th>
+                  <th className="px-4 py-3.5 text-right">Accepted / Failed</th>
+                  <th className="px-4 py-3.5 text-right">Displayed / Opened</th>
+                  <th className="px-4 py-3.5 text-right">Submitted (IST)</th>
+                  <th className="px-6 py-3.5 text-right" aria-label="Open" />
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#E4E8F0]">
+              <tbody className="divide-y divide-[#F1F3F9]">
                 {items.map((c) => (
-                  <tr key={c.id} className="hover:bg-[#FAFBFD]">
-                    <td className="px-5 py-3.5">
+                  <tr key={c.id} className="group transition-colors hover:bg-[#F8F9FC]">
+                    <td className="px-6 py-4">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <Link
                           href={`/campaigns/${c.id}`}
-                          className="font-semibold text-[#0F172A] hover:text-[#1D4ED8]"
+                          className="font-semibold text-[#0E1117] transition-colors hover:text-[#4F46E5]"
                         >
                           {c.name}
                         </Link>
-                        <span className="rounded bg-[#EFF6FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D4ED8]">
+                        <span className="rounded-full bg-[#EEF0FF] px-2 py-0.5 text-[10px] font-semibold text-[#4F46E5]">
                           {humanStatusLabel(c.notificationType || 'TEXT')}
                         </span>
                       </div>
-                      <p className="max-w-xs truncate text-xs text-[#64748B]">{c.title}</p>
+                      <p className="mt-0.5 max-w-xs truncate text-xs text-[#8E95A9]">{c.title}</p>
                     </td>
-                    <td className="px-4 py-3.5">
-                      <div className="flex flex-wrap gap-1">
+                    <td className="px-4 py-4">
+                      <div className="flex flex-wrap gap-1.5">
                         {c.targets.slice(0, 2).map((t) => (
                           <span
                             key={t.id}
-                            className="rounded bg-[#F1F5F9] px-2 py-0.5 text-xs text-[#334155]"
+                            className="rounded-full bg-[#F4F5FA] px-2.5 py-0.5 text-xs font-medium text-[#5D657A]"
                           >
                             {t.game.name}
                           </span>
                         ))}
                         {c.targets.length > 2 && (
-                          <span className="rounded bg-[#EFF6FF] px-2 py-0.5 text-xs font-medium text-[#1D4ED8]">
+                          <span className="rounded-full bg-[#EEF0FF] px-2.5 py-0.5 text-xs font-semibold text-[#4F46E5]">
                             +{c.targets.length - 2} more
                           </span>
                         )}
                       </div>
-                      <p className="mt-1 text-[11px] text-[#64748B]">
+                      <p className="mt-1 text-[11px] text-[#8E95A9]">
                         {humanStatusLabel(c.targetMode)} · Est. {formatNumber(c.estimatedTargetCount)}
                       </p>
                     </td>
-                    <td className="px-4 py-3.5">
+                    <td className="px-4 py-4">
                       <div className="flex items-center gap-1.5">
                         <StatusBadge status={c.status} />
                         {(c.status === 'PARTIALLY_FAILED' || c.status === 'FAILED') && (
                           <Link
                             href={`/campaigns/${c.id}`}
                             title="Inspect & Safe Retry"
-                            className="rounded bg-[#FEF3C7] p-1 text-[#B45309] hover:bg-[#FDE68A]"
+                            className="flex h-6 w-6 items-center justify-center rounded-full bg-[#FFF8EB] text-[#B45309] hover:bg-[#FDE8C0]"
                           >
                             <RotateCcw className="h-3 w-3" />
                           </Link>
                         )}
                       </div>
                     </td>
-                    <td className="px-4 py-3.5 text-right font-mono text-xs tabular-nums">
+                    <td className="px-4 py-4 text-right font-mono text-xs tabular-nums">
                       <span className="font-semibold text-[#15803D]">
                         {formatNumber(c.fcmAcceptedCount)}
                       </span>
-                      <span className="mx-1 text-[#94A3B8]">/</span>
-                      <span className={c.failedCount > 0 ? 'font-semibold text-[#B91C1C]' : 'text-[#64748B]'}>
+                      <span className="mx-1.5 text-[#CBD1E0]">/</span>
+                      <span
+                        className={
+                          c.failedCount > 0 ? 'font-semibold text-[#DC2626]' : 'text-[#8E95A9]'
+                        }
+                      >
                         {formatNumber(c.failedCount)}
                       </span>
                     </td>
-                    <td className="px-4 py-3.5 text-right font-mono text-xs tabular-nums text-[#334155]">
+                    <td className="px-4 py-4 text-right font-mono text-xs tabular-nums text-[#5D657A]">
                       {formatNumber(c.telemetry.displayed)} / {formatNumber(c.telemetry.opened)}
                     </td>
-                    <td className="px-5 py-3.5 text-right font-mono text-xs text-[#475569] tabular-nums">
+                    <td className="px-4 py-4 text-right font-mono text-xs text-[#5D657A] tabular-nums">
                       {formatIstDateTime(c.submittedAt || c.createdAt)}
+                    </td>
+                    <td className="px-6 py-4 text-right">
+                      <Link
+                        href={`/campaigns/${c.id}`}
+                        aria-label={`Inspect ${c.name}`}
+                        className="inline-flex"
+                      >
+                        <CircleActionIcon />
+                      </Link>
                     </td>
                   </tr>
                 ))}

@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
+  ArrowUpRight,
   BarChart3,
   Bell,
   CalendarClock,
@@ -15,6 +16,7 @@ import {
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
+  Plus,
   Search,
   Send,
   Settings,
@@ -84,12 +86,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     [visibleItems],
   );
 
-  // Close mobile drawer on route change
   useEffect(() => {
     setMobileOpen(false);
   }, [pathname]);
 
-  // Global Ctrl+K quick jump shortcut
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -119,6 +119,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     )
     .slice(0, 6);
 
+  const initials = useMemo(() => {
+    const parts = (admin.fullName || 'ES').trim().split(/\s+/);
+    return parts
+      .slice(0, 2)
+      .map((p) => p[0]?.toUpperCase() || '')
+      .join('');
+  }, [admin.fullName]);
+
   const renderNavLink = (item: NavItem) => {
     const Icon = item.icon;
     const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
@@ -127,58 +135,80 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         key={item.href}
         href={item.href}
         title={collapsed ? item.label : undefined}
-        className={`group flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+        className={`group flex items-center gap-3 rounded-full px-3.5 py-2.5 text-[13.5px] transition-all duration-150 ${
           active
-            ? 'bg-[#12203A] text-white shadow-[inset_3px_0_0_#3B82F6]'
-            : 'text-[#CBD5E1] hover:bg-[#12203A]/70 hover:text-white'
-        }`}
+            ? 'bg-white font-semibold text-[#0E1117] shadow-[0_2px_10px_rgba(15,23,42,0.06)] ring-1 ring-[#ECEEF5]'
+            : 'font-medium text-[#5D657A] hover:bg-white/75 hover:text-[#0E1117]'
+        } ${collapsed ? 'justify-center px-0' : ''}`}
       >
-        <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-[#60A5FA]' : 'text-[#94A3B8] group-hover:text-[#CBD5E1]'}`} />
+        <Icon
+          className={`h-[17px] w-[17px] shrink-0 transition-colors ${
+            active ? 'text-[#111318]' : 'text-[#8E95A9] group-hover:text-[#0E1117]'
+          }`}
+        />
         {!collapsed && <span className="truncate">{item.label}</span>}
       </Link>
     );
   };
 
   const sidebarContent = (
-    <div className="flex h-full flex-col bg-[#0B1528] text-[#CBD5E1]">
+    <div className="flex h-full flex-col bg-[#FAFBFD] text-[#5D657A]">
       {/* Brand Header */}
-      <div className="flex h-16 items-center justify-between border-b border-[#1E3050] px-4">
-        <Link href="/overview" className="flex items-center gap-2.5 overflow-hidden">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#1D4ED8] text-white shadow-sm">
+      <div className="flex h-[74px] items-center justify-between px-4">
+        <Link
+          href="/overview"
+          className={`flex items-center gap-2.5 overflow-hidden ${collapsed ? 'mx-auto' : ''}`}
+        >
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#111318] text-white shadow-[0_3px_10px_rgba(17,19,24,0.18)]">
             <Bell className="h-4 w-4" />
           </span>
           {!collapsed && (
             <div className="min-w-0">
-              <p className="font-display truncate text-sm font-bold tracking-tight text-white">
-                ESS Push Center
+              <p className="font-display truncate text-[15px] font-bold tracking-tight text-[#0E1117]">
+                ESS Push
               </p>
-              <p className="truncate text-[11px] text-[#94A3B8]">Multi-Game Notification Hub</p>
+              <p className="truncate text-[11px] text-[#8E95A9]">Notification Center</p>
             </div>
           )}
         </Link>
-        <button
-          type="button"
-          onClick={() => setCollapsed((c) => !c)}
-          aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          className="hidden rounded-lg p-1.5 text-[#94A3B8] hover:bg-[#12203A] hover:text-white lg:inline-flex cursor-pointer"
-        >
-          {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
-        </button>
+        {!collapsed && (
+          <button
+            type="button"
+            onClick={() => setCollapsed(true)}
+            aria-label="Collapse sidebar"
+            className="hidden rounded-full p-1.5 text-[#8E95A9] transition-colors hover:bg-white hover:text-[#0E1117] lg:inline-flex cursor-pointer"
+          >
+            <PanelLeftClose className="h-4 w-4" />
+          </button>
+        )}
         <button
           type="button"
           onClick={() => setMobileOpen(false)}
           aria-label="Close navigation menu"
-          className="rounded-lg p-1.5 text-[#94A3B8] hover:bg-[#12203A] hover:text-white lg:hidden cursor-pointer"
+          className="rounded-full p-1.5 text-[#8E95A9] hover:bg-white hover:text-[#0E1117] lg:hidden cursor-pointer"
         >
           <X className="h-4 w-4" />
         </button>
       </div>
 
+      {collapsed && (
+        <div className="mb-2 flex justify-center">
+          <button
+            type="button"
+            onClick={() => setCollapsed(false)}
+            aria-label="Expand sidebar"
+            className="hidden rounded-full p-1.5 text-[#8E95A9] hover:bg-white hover:text-[#0E1117] lg:inline-flex cursor-pointer"
+          >
+            <PanelLeftOpen className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
       {/* Frequency-Ordered Navigation */}
-      <nav aria-label="Primary navigation" className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
+      <nav aria-label="Primary navigation" className="flex-1 space-y-5 overflow-y-auto px-3 py-2">
         <div>
           {!collapsed && (
-            <p className="mb-1.5 px-3 text-[10px] font-semibold uppercase tracking-wider text-[#64748B]">
+            <p className="mb-1.5 px-3.5 text-[10.5px] font-semibold uppercase tracking-wider text-[#9DA4B8]">
               Core Operations
             </p>
           )}
@@ -187,8 +217,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         <div>
           {!collapsed && (
-            <p className="mb-1.5 px-3 text-[10px] font-semibold uppercase tracking-wider text-[#64748B]">
-              Registry & Assets
+            <p className="mb-1.5 px-3.5 text-[10.5px] font-semibold uppercase tracking-wider text-[#9DA4B8]">
+              Registry &amp; Assets
             </p>
           )}
           <div className="space-y-1">{grouped.assets.map(renderNavLink)}</div>
@@ -197,7 +227,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         {grouped.insights.length > 0 && (
           <div>
             {!collapsed && (
-              <p className="mb-1.5 px-3 text-[10px] font-semibold uppercase tracking-wider text-[#64748B]">
+              <p className="mb-1.5 px-3.5 text-[10.5px] font-semibold uppercase tracking-wider text-[#9DA4B8]">
                 Insights
               </p>
             )}
@@ -206,63 +236,47 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         )}
       </nav>
 
-      {/* Pinned Bottom System & Account */}
-      <div className="border-t border-[#1E3050] px-3 py-3">
+      {/* Pinned Bottom System & Sign Out */}
+      <div className="border-t border-[#ECEEF5] px-3 py-3.5">
         {grouped.system.length > 0 && (
-          <div className="mb-3 space-y-1">{grouped.system.map(renderNavLink)}</div>
+          <div className="mb-1.5 space-y-1">{grouped.system.map(renderNavLink)}</div>
         )}
-        <div className="rounded-xl bg-[#12203A] p-3">
-          {!collapsed ? (
-            <>
-              <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="truncate text-xs font-semibold text-white">{admin.fullName}</p>
-                  <p className="truncate text-[11px] text-[#94A3B8]">{humanRoleLabel(admin.role)}</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={signOut}
-                  disabled={signingOut}
-                  title="Sign out"
-                  aria-label="Sign out"
-                  className="rounded-lg p-1.5 text-[#94A3B8] hover:bg-[#1E3050] hover:text-white cursor-pointer"
-                >
-                  <LogOut className="h-4 w-4" />
-                </button>
-              </div>
-              <div className="mt-2.5 flex items-center gap-3 border-t border-[#1E3050] pt-2 text-[11px] text-[#64748B]">
-                <Link href="/privacy" className="hover:text-[#CBD5E1]">
-                  Privacy
-                </Link>
-                <span>·</span>
-                <Link href="/terms" className="hover:text-[#CBD5E1]">
-                  Terms
-                </Link>
-              </div>
-            </>
-          ) : (
-            <button
-              type="button"
-              onClick={signOut}
-              disabled={signingOut}
-              title="Sign out"
-              aria-label="Sign out"
-              className="flex w-full items-center justify-center rounded-lg p-1.5 text-[#94A3B8] hover:bg-[#1E3050] hover:text-white cursor-pointer"
-            >
-              <LogOut className="h-4 w-4" />
-            </button>
-          )}
-        </div>
+
+        <button
+          type="button"
+          onClick={signOut}
+          disabled={signingOut}
+          title="Sign out"
+          aria-label="Sign out"
+          className={`flex w-full items-center gap-3 rounded-full px-3.5 py-2.5 text-[13.5px] font-medium text-[#5D657A] transition-colors hover:bg-[#FEF2F2] hover:text-[#B91C1C] cursor-pointer disabled:opacity-50 ${
+            collapsed ? 'justify-center px-0' : ''
+          }`}
+        >
+          <LogOut className="h-[17px] w-[17px] shrink-0 text-[#8E95A9]" />
+          {!collapsed && <span>{signingOut ? 'Signing out...' : 'Sign out'}</span>}
+        </button>
+
+        {!collapsed && (
+          <div className="mt-2.5 flex items-center gap-2.5 px-3.5 text-[11px] text-[#9DA4B8]">
+            <Link href="/privacy" className="transition-colors hover:text-[#0E1117]">
+              Privacy
+            </Link>
+            <span>·</span>
+            <Link href="/terms" className="transition-colors hover:text-[#0E1117]">
+              Terms
+            </Link>
+          </div>
+        )}
       </div>
     </div>
   );
 
   return (
-    <div className="flex min-h-screen bg-[#F6F7F9]">
-      {/* Desktop Sidebar */}
+    <div className="flex min-h-screen bg-[#F4F5FA]">
+      {/* Desktop Light Sidebar */}
       <aside
-        className={`hidden shrink-0 border-r border-[#1E3050] transition-[width] duration-200 lg:sticky lg:top-0 lg:block lg:h-screen ${
-          collapsed ? 'w-[72px]' : 'w-[248px]'
+        className={`hidden shrink-0 border-r border-[#ECEEF5] bg-[#FAFBFD] transition-[width] duration-200 lg:sticky lg:top-0 lg:block lg:h-screen ${
+          collapsed ? 'w-[76px]' : 'w-[244px]'
         }`}
       >
         {sidebarContent}
@@ -271,24 +285,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Mobile Slide-Out Sidebar */}
       {mobileOpen && (
         <div
-          className="fixed inset-0 z-50 flex bg-[#0B1528]/60 lg:hidden"
+          className="fixed inset-0 z-50 flex bg-[#0E1117]/35 backdrop-blur-xs lg:hidden"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) setMobileOpen(false);
           }}
         >
-          <div className="h-full w-[264px] shadow-2xl">{sidebarContent}</div>
+          <div className="h-full w-[264px] border-r border-[#ECEEF5] bg-[#FAFBFD] shadow-2xl">
+            {sidebarContent}
+          </div>
         </div>
       )}
 
       {/* Main Workspace */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-[#E4E8F0] bg-white/95 px-4 backdrop-blur-xs sm:px-6">
-          <div className="flex items-center gap-3">
+        <header className="sticky top-0 z-30 flex h-[74px] items-center justify-between gap-3 bg-[#F4F5FA]/88 px-4 backdrop-blur-md sm:px-6 lg:px-8">
+          <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
               aria-label="Open navigation menu"
-              className="rounded-lg border border-[#E4E8F0] p-2 text-[#475569] hover:bg-[#F8FAFC] lg:hidden cursor-pointer"
+              className="flex h-10 w-10 items-center justify-center rounded-full border border-[#ECEEF5] bg-white text-[#5D657A] shadow-[0_2px_8px_rgba(15,23,42,0.04)] hover:text-[#0E1117] lg:hidden cursor-pointer"
             >
               <Menu className="h-4 w-4" />
             </button>
@@ -296,34 +312,55 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={() => setQuickOpen(true)}
-              className="flex h-9 w-56 items-center justify-between gap-2 rounded-lg border border-[#E4E8F0] bg-[#F8FAFC] px-3 text-xs text-[#64748B] hover:border-[#CBD5E1] hover:bg-white sm:w-72 cursor-pointer"
+              className="flex h-11 w-52 items-center justify-between gap-2 rounded-full border border-[#ECEEF5] bg-white px-4 text-xs text-[#8E95A9] shadow-[0_2px_12px_rgba(15,23,42,0.04)] transition-all hover:border-[#D5DAE8] hover:text-[#5D657A] sm:w-80 cursor-pointer"
             >
-              <span className="flex items-center gap-2 truncate">
-                <Search className="h-3.5 w-3.5 shrink-0" />
-                Jump to game or section...
+              <span className="flex items-center gap-2.5 truncate">
+                <Search className="h-4 w-4 shrink-0 text-[#8E95A9]" />
+                <span className="truncate">Search games or sections...</span>
               </span>
-              <kbd className="hidden rounded border border-[#CBD5E1] bg-white px-1.5 py-0.5 font-mono text-[10px] text-[#475569] sm:inline-block">
-                Ctrl K
+              <kbd className="hidden rounded-full bg-[#F4F5FA] px-2 py-0.5 font-mono text-[10px] font-medium text-[#5D657A] sm:inline-block">
+                ⌘ K
               </kbd>
             </button>
           </div>
 
-          <div className="flex items-center gap-2.5">
-            <span className="hidden items-center gap-1.5 rounded-full border border-[#DBEAFE] bg-[#EFF6FF] px-3 py-1 text-xs font-medium text-[#1D4ED8] md:inline-flex">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#15803D]" />
-              ESS-MULTIGAME-NOTIFICATIONS
+          <div className="flex items-center gap-2.5 sm:gap-3">
+            <span className="hidden items-center gap-2 rounded-full border border-[#ECEEF5] bg-white px-3.5 py-2 text-xs font-medium text-[#5D657A] shadow-[0_2px_8px_rgba(15,23,42,0.03)] xl:inline-flex">
+              <span className="h-2 w-2 rounded-full bg-[#22C55E]" />
+              <span className="font-mono text-[11px] text-[#0E1117]">ESS-MULTIGAME-NOTIFICATIONS</span>
             </span>
+
             {hasPermission('campaigns:write') && pathname !== '/send' && (
               <Link href="/send">
-                <Button size="sm">
-                  <Send className="h-3.5 w-3.5" /> Send Notification
+                <Button size="sm" className="h-10 px-4">
+                  <Plus className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Send Notification</span>
+                  <span className="sm:hidden">Send</span>
                 </Button>
               </Link>
             )}
+
+            {/* Top-Right Admin Profile Pill */}
+            <Link
+              href="/admins"
+              className="hidden items-center gap-2.5 rounded-full border border-[#ECEEF5] bg-white py-1.5 pr-3.5 pl-1.5 shadow-[0_2px_8px_rgba(15,23,42,0.03)] transition-colors hover:border-[#D5DAE8] sm:inline-flex"
+            >
+              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#EEF0FF] font-display text-xs font-bold text-[#4F46E5]">
+                {initials}
+              </span>
+              <div className="min-w-0 text-left leading-tight">
+                <p className="max-w-[125px] truncate text-xs font-semibold text-[#0E1117]">
+                  {admin.fullName}
+                </p>
+                <p className="max-w-[125px] truncate text-[10.5px] text-[#8E95A9]">
+                  {humanRoleLabel(admin.role)}
+                </p>
+              </div>
+            </Link>
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-6 lg:px-8">
+        <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 pt-2 pb-10 sm:px-6 lg:px-8">
           {children}
         </main>
       </div>
@@ -336,21 +373,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           setQuickQuery('');
         }}
         title="Quick Jump"
-        description="Search sections or registered Android games."
+        description="Search sections or registered mobile games."
         maxWidth="max-w-md"
       >
         <div className="space-y-4">
-          <input
-            type="text"
-            autoFocus
-            value={quickQuery}
-            onChange={(e) => setQuickQuery(e.target.value)}
-            placeholder="Type a page or game name..."
-            className="h-10 w-full rounded-lg border border-[#CBD5E1] px-3.5 text-sm text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none"
-          />
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#8E95A9]" />
+            <input
+              type="text"
+              autoFocus
+              value={quickQuery}
+              onChange={(e) => setQuickQuery(e.target.value)}
+              placeholder="Type a page or game name..."
+              className="h-11 w-full rounded-full border border-[#E2E5F0] bg-[#FAFBFD] pr-4 pl-10 text-sm text-[#0E1117] placeholder:text-[#8E95A9] focus:border-[#8B92F6] focus:bg-white focus:ring-2 focus:ring-[#EEF0FF]"
+            />
+          </div>
 
           <div>
-            <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-[#64748B]">
+            <p className="mb-1.5 px-1 text-[11px] font-semibold uppercase tracking-wide text-[#8E95A9]">
               Sections
             </p>
             <div className="space-y-1">
@@ -365,10 +405,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       setQuickQuery('');
                       router.push(item.href);
                     }}
-                    className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm text-[#0F172A] hover:bg-[#EFF6FF] hover:text-[#1D4ED8] cursor-pointer"
+                    className="group flex w-full items-center justify-between gap-2.5 rounded-2xl px-3.5 py-2.5 text-left text-sm font-medium text-[#0E1117] transition-colors hover:bg-[#F4F5FA] cursor-pointer"
                   >
-                    <Icon className="h-4 w-4 text-[#64748B]" />
-                    <span>{item.label}</span>
+                    <span className="flex items-center gap-2.5">
+                      <Icon className="h-4 w-4 text-[#8E95A9] group-hover:text-[#0E1117]" />
+                      <span>{item.label}</span>
+                    </span>
+                    <ArrowUpRight className="h-3.5 w-3.5 text-[#8E95A9] opacity-0 transition-opacity group-hover:opacity-100" />
                   </button>
                 );
               })}
@@ -377,7 +420,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
           {filteredQuickGames.length > 0 && (
             <div>
-              <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-[#64748B]">
+              <p className="mb-1.5 px-1 text-[11px] font-semibold uppercase tracking-wide text-[#8E95A9]">
                 Games
               </p>
               <div className="space-y-1">
@@ -390,10 +433,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       setQuickQuery('');
                       router.push(`/games/${g.id}`);
                     }}
-                    className="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-[#EFF6FF] cursor-pointer"
+                    className="group flex w-full items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-left text-sm transition-colors hover:bg-[#F4F5FA] cursor-pointer"
                   >
-                    <span className="truncate font-medium text-[#0F172A]">{g.name}</span>
-                    <span className="truncate font-mono text-[11px] text-[#64748B]">{g.packageId}</span>
+                    <span className="truncate font-medium text-[#0E1117]">{g.name}</span>
+                    <span className="truncate font-mono text-[11px] text-[#8E95A9]">{g.packageId}</span>
                   </button>
                 ))}
               </div>

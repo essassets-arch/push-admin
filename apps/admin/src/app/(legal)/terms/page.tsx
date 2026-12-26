@@ -4,25 +4,33 @@ import { ArrowLeft, FileCheck2 } from 'lucide-react';
 
 export default function TermsOfUsePage() {
   return (
-    <div className="min-h-screen bg-[#F6F7F9] px-4 py-12 sm:px-6">
-      <div className="mx-auto max-w-3xl rounded-2xl border border-[#E4E8F0] bg-white p-8 shadow-xs">
+    <div className="ess-pearl-glow min-h-screen px-4 py-12 sm:px-6">
+      <div className="mx-auto max-w-3xl rounded-[28px] border border-[#ECEEF5] bg-white p-8 shadow-[0_14px_40px_rgba(15,23,42,0.05)] sm:p-10">
         <Link
           href="/overview"
-          className="mb-6 inline-flex items-center gap-1.5 text-xs font-semibold text-[#1D4ED8] hover:underline"
+          className="mb-7 inline-flex items-center gap-1.5 rounded-full border border-[#ECEEF5] bg-[#FAFBFD] px-3.5 py-1.5 text-xs font-semibold text-[#0E1117] transition-colors hover:border-[#111318] hover:bg-[#111318] hover:text-white"
         >
           <ArrowLeft className="h-3.5 w-3.5" /> Back to Notification Center
         </Link>
 
-        <div className="flex items-center gap-2.5">
-          <FileCheck2 className="h-6 w-6 text-[#1D4ED8]" />
-          <h1 className="font-display text-2xl font-bold text-[#0F172A]">Terms of Use</h1>
+        <div className="flex items-center gap-3">
+          <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#EEF0FF] text-[#4F46E5]">
+            <FileCheck2 className="h-5 w-5" />
+          </span>
+          <div>
+            <h1 className="font-display text-2xl font-bold text-[#0E1117]">Terms of Use</h1>
+            <p className="text-xs text-[#8E95A9]">
+              Emperor Smart Solutions · Last updated December 2026
+            </p>
+          </div>
         </div>
-        <p className="mt-1 text-xs text-[#64748B]">Emperor Smart Solutions · Last updated December 2026</p>
 
-        <div className="mt-6 space-y-5 text-sm leading-relaxed text-[#334155]">
+        <div className="mt-7 space-y-6 text-sm leading-relaxed text-[#5D657A]">
           <section>
-            <h2 className="font-display text-base font-bold text-[#0F172A]">1. Authorized Studio Use</h2>
-            <p className="mt-1">
+            <h2 className="font-display text-base font-bold text-[#0E1117]">
+              1. Authorized Studio Use
+            </h2>
+            <p className="mt-1.5">
               Access to the ESS Push Notification Center is restricted to authorized Emperor Smart
               Solutions staff and designated campaign operators. Credentials must not be shared across
               individuals, and every campaign send, schedule change, and configuration edit is recorded
@@ -31,22 +39,24 @@ export default function TermsOfUsePage() {
           </section>
 
           <section>
-            <h2 className="font-display text-base font-bold text-[#0F172A]">2. Responsible Messaging</h2>
-            <p className="mt-1">
-              Notifications sent through this center must comply with Google Play Developer Policies,
-              accurate audience targeting rules, and player opt-in preferences. Broad all-games
-              broadcasts require explicit review of affected games and estimated reach prior to
-              submission.
+            <h2 className="font-display text-base font-bold text-[#0E1117]">
+              2. Responsible Messaging
+            </h2>
+            <p className="mt-1.5">
+              Notifications sent through this center must comply with Google Play and Apple App Store
+              Developer Policies, accurate audience targeting rules, and player opt-in preferences.
+              Broad all-games broadcasts require explicit review of affected games and estimated reach
+              prior to submission.
             </p>
           </section>
 
           <section>
-            <h2 className="font-display text-base font-bold text-[#0F172A]">3. Contact</h2>
-            <p className="mt-1">
+            <h2 className="font-display text-base font-bold text-[#0E1117]">3. Contact</h2>
+            <p className="mt-1.5">
               Questions regarding platform access or compliance should be directed to{' '}
               <a
                 href="mailto:emperorsmartsolutions@gmail.com"
-                className="font-medium text-[#1D4ED8] underline"
+                className="font-semibold text-[#4F46E5] underline"
               >
                 emperorsmartsolutions@gmail.com
               </a>

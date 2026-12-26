@@ -29,6 +29,9 @@ import { ApiError, apiFetch } from '@/lib/api-client';
 import { formatIstDateTime, formatNumber, formatPercent } from '@/lib/format';
 import type { GameDetailResponse } from '@/lib/types';
 
+const MODAL_INPUT_CLS =
+  'h-10 w-full rounded-xl border border-[#E2E5F0] bg-[#FAFBFD] px-3.5 font-mono text-xs text-[#0E1117] placeholder:text-[#9DA4B8] transition-all focus:border-[#8B92F6] focus:bg-white focus:ring-2 focus:ring-[#EEF0FF]';
+
 export default function GameDetailPage() {
   const params = useParams<{ id: string }>();
   const { hasPermission } = useAuth();
@@ -187,26 +190,26 @@ export default function GameDetailPage() {
         }
       />
 
-      {/* Tabs */}
-      <div className="mb-6 flex items-center gap-2 border-b border-[#E4E8F0]">
+      {/* Pillio Segmented Tabs */}
+      <div className="mb-6 inline-flex items-center gap-1 rounded-full border border-[#ECEEF5] bg-white p-1.5 shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
         <button
           type="button"
           onClick={() => setActiveTab('overview')}
-          className={`border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors cursor-pointer ${
+          className={`rounded-full px-5 py-2 text-xs font-semibold transition-all cursor-pointer ${
             activeTab === 'overview'
-              ? 'border-[#1D4ED8] text-[#1D4ED8]'
-              : 'border-transparent text-[#64748B] hover:text-[#0F172A]'
+              ? 'bg-[#111318] text-white shadow-xs'
+              : 'text-[#5D657A] hover:bg-[#F4F5FA] hover:text-[#0E1117]'
           }`}
         >
-          Overview & Stats
+          Overview &amp; Stats
         </button>
         <button
           type="button"
           onClick={() => setActiveTab('keys')}
-          className={`border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors cursor-pointer ${
+          className={`rounded-full px-5 py-2 text-xs font-semibold transition-all cursor-pointer ${
             activeTab === 'keys'
-              ? 'border-[#1D4ED8] text-[#1D4ED8]'
-              : 'border-transparent text-[#64748B] hover:text-[#0F172A]'
+              ? 'bg-[#111318] text-white shadow-xs'
+              : 'text-[#5D657A] hover:bg-[#F4F5FA] hover:text-[#0E1117]'
           }`}
         >
           Integration Keys ({game.sdkKeys.length})
@@ -250,14 +253,14 @@ export default function GameDetailPage() {
 
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             <Card>
-              <h2 className="font-display text-base font-bold text-[#0F172A]">Game Registration</h2>
-              <dl className="mt-4 divide-y divide-[#E4E8F0] text-sm">
-                <div className="flex justify-between py-2.5">
-                  <dt className="text-[#64748B]">Status</dt>
+              <h2 className="font-display text-base font-bold text-[#0E1117]">Game Registration</h2>
+              <dl className="mt-4 divide-y divide-[#F1F3F9] text-sm">
+                <div className="flex items-center justify-between py-3">
+                  <dt className="text-xs font-medium text-[#8E95A9]">Status</dt>
                   <dd><StatusBadge status={game.status} /></dd>
                 </div>
-                <div className="flex justify-between py-2.5">
-                  <dt className="text-[#64748B]">Campaign Targeting</dt>
+                <div className="flex items-center justify-between py-3">
+                  <dt className="text-xs font-medium text-[#8E95A9]">Campaign Targeting</dt>
                   <dd>
                     <StatusBadge
                       status={game.targetingEnabled ? 'ACTIVE' : 'PAUSED'}
@@ -265,29 +268,29 @@ export default function GameDetailPage() {
                     />
                   </dd>
                 </div>
-                <div className="flex justify-between py-2.5">
-                  <dt className="text-[#64748B]">Package ID</dt>
-                  <dd className="font-mono text-xs text-[#0F172A]">{game.packageId}</dd>
+                <div className="flex items-center justify-between py-3">
+                  <dt className="text-xs font-medium text-[#8E95A9]">Package ID</dt>
+                  <dd className="font-mono text-xs text-[#0E1117]">{game.packageId}</dd>
                 </div>
-                <div className="flex justify-between py-2.5">
-                  <dt className="text-[#64748B]">Notification Channel</dt>
-                  <dd className="font-mono text-xs text-[#0F172A]">{game.defaultChannelId}</dd>
+                <div className="flex items-center justify-between py-3">
+                  <dt className="text-xs font-medium text-[#8E95A9]">Notification Channel</dt>
+                  <dd className="font-mono text-xs text-[#0E1117]">{game.defaultChannelId}</dd>
                 </div>
-                <div className="flex justify-between py-2.5">
-                  <dt className="text-[#64748B]">Deep-Link Scheme</dt>
-                  <dd className="font-mono text-xs text-[#0F172A]">{game.deepLinkScheme || '—'}</dd>
+                <div className="flex items-center justify-between py-3">
+                  <dt className="text-xs font-medium text-[#8E95A9]">Deep-Link Scheme</dt>
+                  <dd className="font-mono text-xs text-[#0E1117]">{game.deepLinkScheme || '—'}</dd>
                 </div>
-                <div className="flex justify-between py-2.5">
-                  <dt className="text-[#64748B]">Topic Prefix</dt>
-                  <dd className="font-mono text-xs text-[#1D4ED8]">{`ess_game_${game.slug}_*`}</dd>
+                <div className="flex items-center justify-between py-3">
+                  <dt className="text-xs font-medium text-[#8E95A9]">Topic Prefix</dt>
+                  <dd className="font-mono text-xs font-medium text-[#4F46E5]">{`ess_game_${game.slug}_*`}</dd>
                 </div>
               </dl>
             </Card>
 
             <Card>
               <div className="flex items-center justify-between gap-2">
-                <h2 className="font-display text-base font-bold text-[#0F172A]">
-                  Firebase App Registrations (Android & iOS)
+                <h2 className="font-display text-base font-bold text-[#0E1117]">
+                  Firebase App Registrations (Android &amp; iOS)
                 </h2>
                 {canWrite && (
                   <Button variant="secondary" size="sm" onClick={openIosLinkModal}>
@@ -296,40 +299,42 @@ export default function GameDetailPage() {
                 )}
               </div>
               {primaryFb ? (
-                <dl className="mt-4 divide-y divide-[#E4E8F0] text-sm">
-                  <div className="flex justify-between py-2.5">
-                    <dt className="text-[#64748B]">Central Project</dt>
-                    <dd className="font-medium text-[#0F172A]">
+                <dl className="mt-4 divide-y divide-[#F1F3F9] text-sm">
+                  <div className="flex items-center justify-between py-3">
+                    <dt className="text-xs font-medium text-[#8E95A9]">Central Project</dt>
+                    <dd className="text-xs font-semibold text-[#0E1117]">
                       {primaryFb.firebaseAndroidApp.firebaseProject.displayName}
                     </dd>
                   </div>
-                  <div className="flex justify-between py-2.5">
-                    <dt className="text-[#64748B]">Project ID / Sender ID</dt>
-                    <dd className="font-mono text-xs text-[#0F172A]">
+                  <div className="flex items-center justify-between py-3">
+                    <dt className="text-xs font-medium text-[#8E95A9]">Project ID / Sender ID</dt>
+                    <dd className="font-mono text-xs text-[#0E1117]">
                       {primaryFb.firebaseAndroidApp.firebaseProject.projectId} ·{' '}
                       {primaryFb.firebaseAndroidApp.firebaseProject.projectNumber}
                     </dd>
                   </div>
-                  <div className="flex justify-between gap-3 py-2.5">
-                    <dt className="shrink-0 text-[#64748B]">Android App ID</dt>
-                    <dd className="truncate font-mono text-xs text-[#0F172A]">
+                  <div className="flex items-center justify-between gap-3 py-3">
+                    <dt className="shrink-0 text-xs font-medium text-[#8E95A9]">Android App ID</dt>
+                    <dd className="truncate font-mono text-xs text-[#0E1117]">
                       {androidFb ? androidFb.firebaseAndroidApp.firebaseAppId : 'Not linked'}
                     </dd>
                   </div>
-                  <div className="flex justify-between gap-3 py-2.5">
-                    <dt className="shrink-0 text-[#64748B]">iOS App ID</dt>
-                    <dd className="truncate font-mono text-xs text-[#0F172A]">
+                  <div className="flex items-center justify-between gap-3 py-3">
+                    <dt className="shrink-0 text-xs font-medium text-[#8E95A9]">iOS App ID</dt>
+                    <dd className="truncate font-mono text-xs">
                       {iosFb ? (
-                        <span className="text-[#15803D]">{iosFb.firebaseAndroidApp.firebaseAppId}</span>
+                        <span className="font-medium text-[#15803D]">
+                          {iosFb.firebaseAndroidApp.firebaseAppId}
+                        </span>
                       ) : (
-                        <span className="text-[#B45309]">Not linked yet</span>
+                        <span className="font-medium text-[#B45309]">Not linked yet</span>
                       )}
                     </dd>
                   </div>
                   {iosFb && (
-                    <div className="flex justify-between gap-3 py-2.5">
-                      <dt className="shrink-0 text-[#64748B]">iOS Bundle ID</dt>
-                      <dd className="truncate font-mono text-xs text-[#0F172A]">
+                    <div className="flex items-center justify-between gap-3 py-3">
+                      <dt className="shrink-0 text-xs font-medium text-[#8E95A9]">iOS Bundle ID</dt>
+                      <dd className="truncate font-mono text-xs text-[#0E1117]">
                         {iosFb.firebaseAndroidApp.packageName}
                         {iosFb.firebaseAndroidApp.appleTeamId
                           ? ` · Team ${iosFb.firebaseAndroidApp.appleTeamId}`
@@ -337,15 +342,15 @@ export default function GameDetailPage() {
                       </dd>
                     </div>
                   )}
-                  <div className="flex justify-between py-2.5">
-                    <dt className="text-[#64748B]">Permission Granted Devices</dt>
-                    <dd className="font-mono text-xs text-[#0F172A]">
+                  <div className="flex items-center justify-between py-3">
+                    <dt className="text-xs font-medium text-[#8E95A9]">Permission Granted Devices</dt>
+                    <dd className="font-mono text-xs font-semibold text-[#0E1117]">
                       {formatNumber(st.permissionGranted)}
                     </dd>
                   </div>
-                  <div className="flex justify-between py-2.5">
-                    <dt className="text-[#64748B]">Registered On</dt>
-                    <dd className="font-mono text-xs text-[#475569]">
+                  <div className="flex items-center justify-between py-3">
+                    <dt className="text-xs font-medium text-[#8E95A9]">Registered On</dt>
+                    <dd className="font-mono text-xs text-[#5D657A]">
                       {formatIstDateTime(game.createdAt)}
                     </dd>
                   </div>
@@ -360,12 +365,12 @@ export default function GameDetailPage() {
         </div>
       ) : (
         <Card padding="p-0" className="overflow-hidden">
-          <div className="flex flex-col justify-between gap-3 border-b border-[#E4E8F0] px-5 py-4 sm:flex-row sm:items-center">
+          <div className="flex flex-col justify-between gap-3 border-b border-[#F1F3F9] px-6 py-5 sm:flex-row sm:items-center">
             <div>
-              <h2 className="font-display text-base font-bold text-[#0F172A]">
+              <h2 className="font-display text-base font-bold text-[#0E1117]">
                 Unity Integration Keys
               </h2>
-              <p className="text-xs text-[#64748B]">
+              <p className="mt-0.5 text-xs text-[#8E95A9]">
                 Each game authenticates device registrations using its own rotatable signing key.
               </p>
             </div>
@@ -377,27 +382,27 @@ export default function GameDetailPage() {
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-[#E4E8F0] bg-[#FAFBFD] text-xs font-semibold text-[#64748B]">
+              <thead className="border-b border-[#F1F3F9] bg-[#FAFBFD] text-[11.5px] font-medium text-[#8E95A9]">
                 <tr>
-                  <th className="px-5 py-3">Key ID</th>
-                  <th className="px-4 py-3">Version</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3">Last Used (IST)</th>
-                  <th className="px-5 py-3 text-right">Created</th>
+                  <th className="px-6 py-3.5">Key ID</th>
+                  <th className="px-4 py-3.5">Version</th>
+                  <th className="px-4 py-3.5">Status</th>
+                  <th className="px-4 py-3.5">Last Used (IST)</th>
+                  <th className="px-6 py-3.5 text-right">Created</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#E4E8F0]">
+              <tbody className="divide-y divide-[#F1F3F9]">
                 {game.sdkKeys.map((k) => (
-                  <tr key={k.id}>
-                    <td className="px-5 py-3 font-mono text-xs font-medium text-[#0F172A]">
+                  <tr key={k.id} className="transition-colors hover:bg-[#F8F9FC]">
+                    <td className="px-6 py-3.5 font-mono text-xs font-medium text-[#0E1117]">
                       {k.keyId}
                     </td>
-                    <td className="px-4 py-3 font-mono text-xs text-[#475569]">v{k.keyVersion}</td>
-                    <td className="px-4 py-3"><StatusBadge status={k.status} /></td>
-                    <td className="px-4 py-3 font-mono text-xs text-[#64748B]">
+                    <td className="px-4 py-3.5 font-mono text-xs text-[#5D657A]">v{k.keyVersion}</td>
+                    <td className="px-4 py-3.5"><StatusBadge status={k.status} /></td>
+                    <td className="px-4 py-3.5 font-mono text-xs text-[#8E95A9]">
                       {k.lastUsedAt ? formatIstDateTime(k.lastUsedAt) : 'Never'}
                     </td>
-                    <td className="px-5 py-3 text-right font-mono text-xs text-[#64748B]">
+                    <td className="px-6 py-3.5 text-right font-mono text-xs text-[#8E95A9]">
                       {formatIstDateTime(k.createdAt)}
                     </td>
                   </tr>
@@ -426,7 +431,7 @@ export default function GameDetailPage() {
       >
         <form onSubmit={(e) => void handleLinkIosApp(e)} className="space-y-4">
           <div>
-            <label htmlFor="ios-app-id" className="mb-1 block text-xs font-semibold text-[#334155]">
+            <label htmlFor="ios-app-id" className="mb-1.5 block text-xs font-semibold text-[#5D657A]">
               Firebase iOS App ID *
             </label>
             <input
@@ -435,11 +440,11 @@ export default function GameDetailPage() {
               value={iosAppIdInput}
               onChange={(e) => setIosAppIdInput(e.target.value)}
               placeholder="1:403886749307:ios:xxxxxxxxxxxxxxxxxxxxxx"
-              className="h-9 w-full rounded-lg border border-[#CBD5E1] px-3 font-mono text-xs"
+              className={MODAL_INPUT_CLS}
             />
           </div>
           <div>
-            <label htmlFor="ios-bundle-id" className="mb-1 block text-xs font-semibold text-[#334155]">
+            <label htmlFor="ios-bundle-id" className="mb-1.5 block text-xs font-semibold text-[#5D657A]">
               Apple iOS Bundle ID *
             </label>
             <input
@@ -448,11 +453,11 @@ export default function GameDetailPage() {
               value={iosBundleIdInput}
               onChange={(e) => setIosBundleIdInput(e.target.value)}
               placeholder={game.packageId}
-              className="h-9 w-full rounded-lg border border-[#CBD5E1] px-3 font-mono text-xs"
+              className={MODAL_INPUT_CLS}
             />
           </div>
           <div>
-            <label htmlFor="ios-team-id" className="mb-1 block text-xs font-semibold text-[#334155]">
+            <label htmlFor="ios-team-id" className="mb-1.5 block text-xs font-semibold text-[#5D657A]">
               Apple Developer Team ID (optional)
             </label>
             <input
@@ -461,7 +466,7 @@ export default function GameDetailPage() {
               value={iosTeamIdInput}
               onChange={(e) => setIosTeamIdInput(e.target.value)}
               placeholder="e.g. AB12CD34EF"
-              className="h-9 w-full rounded-lg border border-[#CBD5E1] px-3 font-mono text-xs uppercase"
+              className={`${MODAL_INPUT_CLS} uppercase`}
             />
           </div>
           <div className="flex justify-end gap-2 pt-2">
@@ -486,14 +491,14 @@ export default function GameDetailPage() {
       >
         {rotatedSecret && (
           <div className="space-y-4">
-            <div className="space-y-2 rounded-xl border border-[#E4E8F0] bg-[#F8FAFC] p-3.5 font-mono text-xs">
+            <div className="space-y-2.5 rounded-2xl border border-[#ECEEF5] bg-[#FAFBFD] p-4 font-mono text-xs">
               <div>
-                <p className="font-sans text-[11px] font-semibold text-[#64748B]">Key ID</p>
-                <p className="mt-0.5 break-all text-[#0F172A]">{rotatedSecret.keyId}</p>
+                <p className="font-sans text-[11px] font-semibold text-[#8E95A9]">Key ID</p>
+                <p className="mt-0.5 break-all text-[#0E1117]">{rotatedSecret.keyId}</p>
               </div>
-              <div className="border-t border-[#E4E8F0] pt-2">
-                <p className="font-sans text-[11px] font-semibold text-[#64748B]">New Signing Secret</p>
-                <p className="mt-0.5 break-all text-[#0F172A]">{rotatedSecret.secretPlaintext}</p>
+              <div className="border-t border-[#ECEEF5] pt-2.5">
+                <p className="font-sans text-[11px] font-semibold text-[#8E95A9]">New Signing Secret</p>
+                <p className="mt-0.5 break-all text-[#0E1117]">{rotatedSecret.secretPlaintext}</p>
               </div>
             </div>
             <div className="flex justify-end gap-2">
