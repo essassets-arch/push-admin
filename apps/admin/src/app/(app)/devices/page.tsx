@@ -28,6 +28,13 @@ import {
   TableSkeleton,
   useToast,
 } from '@/components/ui/Primitives';
+import {
+  appendDateRangeParams,
+  createDateRangeState,
+  DateRangeFilterBar,
+  formatDateRangeLabel,
+  type DateRangeValue,
+} from '@/components/ui/DateRangeFilterBar';
 import { ApiError, apiFetch } from '@/lib/api-client';
 import { formatIstDateTime, formatNumber, formatPercent } from '@/lib/format';
 import type {
@@ -74,6 +81,7 @@ function DevicesContent() {
     totalPages: 1,
   });
 
+  const [dateRange, setDateRange] = useState<DateRangeValue>(() => createDateRangeState('30d'));
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [gameId, setGameId] = useState(searchParams.get('gameId') || '');
@@ -123,24 +131,27 @@ function DevicesContent() {
 
   const loadSummary = useCallback(async () => {
     try {
-      const qs = new URLSearchParams();
+      const qs = appendDateRangeParams(new URLSearchParams(), dateRange);
       if (gameId) qs.set('gameId', gameId);
       if (platform) qs.set('platform', platform);
       if (appVersion.trim()) qs.set('appVersion', appVersion.trim());
       const res = await apiFetch<DeviceBreakdownSummary>(
-        `/installations/summary${qs.toString() ? `?${qs.toString()}` : ''}`,
+        `/installations/summary?${qs.toString()}`,
       );
       setSummary(res);
     } catch {
       // Keep previous summary quietly if summary request fails
     }
-  }, [gameId, platform, appVersion]);
+  }, [gameId, platform, appVersion, dateRange]);
 
   const loadDevices = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const qs = new URLSearchParams({ page: String(page), limit: '25' });
+      const qs = appendDateRangeParams(
+        new URLSearchParams({ page: String(page), limit: '25' }),
+        dateRange,
+      );
       if (debouncedSearch.trim()) qs.set('search', debouncedSearch.trim());
       if (gameId) qs.set('gameId', gameId);
       if (platform) qs.set('platform', platform);
@@ -172,6 +183,7 @@ function DevicesContent() {
     permissionStatus,
     onlyStale,
     onlyDuplicates,
+    dateRange,
   ]);
 
   useEffect(() => {
@@ -291,6 +303,16 @@ function DevicesContent() {
         }
       />
 
+      <DateRangeFilterBar
+        value={dateRange}
+        onChange={(next) => {
+          setDateRange(next);
+          setPage(1);
+        }}
+        idPrefix="devices-date"
+        className="mb-4"
+      />
+
       {/* Detailed Device Breakdown Strip */}
       {summary && (
         <div className="mb-5 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -340,7 +362,7 @@ function DevicesContent() {
           <div className="rounded-[22px] border border-[#ECEEF5] bg-white p-5 shadow-[0_2px_14px_rgba(15,23,42,0.03)]">
             <div className="flex items-center justify-between text-[13px] font-medium text-[#5D657A]">
               <span className="flex items-center gap-2">
-                <Activity className="h-4 w-4 text-[#4F46E5]" /> Active Devices (30d)
+                <Activity className="h-4 w-4 text-[#4F46E5]" /> Active ({formatDateRangeLabel(dateRange)})
               </span>
               <span className="font-mono text-[11px] font-semibold text-[#4F46E5]">
                 {formatPercent(activeSharePct)}

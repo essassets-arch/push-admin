@@ -12,6 +12,7 @@ import {
 } from '@prisma/client';
 import { ADMIN_DEFAULT_TIMEZONE } from '@ess-push/shared';
 import type { AuthenticatedAdmin } from '../../common/decorators/auth.decorators';
+import { resolveOptionalIstDateRange } from '../../common/date/date-range.util';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { DeliveryService } from '../delivery/delivery.service';
@@ -69,13 +70,23 @@ export class SchedulesService {
     status?: string;
     gameId?: string;
     search?: string;
+    preset?: string;
+    from?: string;
+    to?: string;
   }) {
     const page = Math.max(1, Number(params.page || 1));
     const limit = Math.min(100, Math.max(1, Number(params.limit || 25)));
+    const range = resolveOptionalIstDateRange(
+      { preset: params.preset, from: params.from, to: params.to },
+      { includeFullEndDay: true },
+    );
     const where: Prisma.ScheduledNotificationWhereInput = {
       campaign: { deletedAt: null },
     };
 
+    if (range) {
+      where.scheduledForUtc = { gte: range.from, lte: range.to };
+    }
     if (params.status && Object.values(ScheduleStatus).includes(params.status as ScheduleStatus)) {
       where.status = params.status as ScheduleStatus;
     }

@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { AppPlatform, GameStatus, Prisma } from '@prisma/client';
 import crypto from 'node:crypto';
 import { CryptoService } from '../../common/crypto/crypto.service';
+import { resolveOptionalIstDateRange } from '../../common/date/date-range.util';
 import { AuthenticatedAdmin } from '../../common/decorators/auth.decorators';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
@@ -30,9 +31,17 @@ export class GamesService {
     status?: GameStatus;
     targetingEnabled?: string;
     sort?: string;
+    preset?: string;
+    from?: string;
+    to?: string;
   }) {
     const page = Math.max(1, Number(params.page || 1));
     const limit = Math.min(100, Math.max(1, Number(params.limit || 25)));
+    const range = resolveOptionalIstDateRange({
+      preset: params.preset,
+      from: params.from,
+      to: params.to,
+    });
     const where: Prisma.GameWhereInput = { deletedAt: null };
     if (params.status) where.status = params.status;
     if (params.targetingEnabled === 'true') where.targetingEnabled = true;
@@ -74,12 +83,23 @@ export class GamesService {
       ? await Promise.all([
           this.prisma.deviceInstallation.groupBy({
             by: ['gameId'],
-            where: { gameId: { in: gameIds }, deletedAt: null },
+            where: {
+              gameId: { in: gameIds },
+              deletedAt: null,
+              ...(range ? { createdAt: { gte: range.from, lte: range.to } } : {}),
+            },
             _count: { _all: true },
           }),
           this.prisma.deviceInstallation.groupBy({
             by: ['gameId'],
-            where: { gameId: { in: gameIds }, deletedAt: null, status: 'ACTIVE', tokenStatus: 'VALID' },
+            where: {
+              gameId: { in: gameIds },
+              deletedAt: null,
+              status: 'ACTIVE',
+              tokenStatus: 'VALID',
+              permissionStatus: { not: 'DENIED' },
+              ...(range ? { lastActivityAt: { gte: range.from, lte: range.to } } : {}),
+            },
             _count: { _all: true },
           }),
         ])

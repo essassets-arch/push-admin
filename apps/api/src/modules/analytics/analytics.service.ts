@@ -211,9 +211,10 @@ export class AnalyticsService {
       targetingEnabledGames,
       totalInstallations,
       activeInstallations,
+      newInstallationsInRange,
       totalCampaigns,
       scheduledCampaigns,
-      deliveryGroups,
+      deliveryAggRows,
       eventGroups,
       recentCampaigns,
       dailySeries,
@@ -223,7 +224,19 @@ export class AnalyticsService {
       this.prisma.game.count({ where: { deletedAt: null, targetingEnabled: true } }),
       this.prisma.deviceInstallation.count({ where: { deletedAt: null } }),
       this.prisma.deviceInstallation.count({
-        where: { deletedAt: null, status: 'ACTIVE', tokenStatus: 'VALID' },
+        where: {
+          deletedAt: null,
+          status: 'ACTIVE',
+          tokenStatus: 'VALID',
+          permissionStatus: { not: PermissionStatus.DENIED },
+          game: { targetingEnabled: true, deletedAt: null },
+        },
+      }),
+      this.prisma.deviceInstallation.count({
+        where: {
+          deletedAt: null,
+          createdAt: { gte: range.from, lte: range.to },
+        },
       }),
       this.prisma.notificationCampaign.count({
         where: { deletedAt: null, createdAt: { gte: range.from, lte: range.to } },
@@ -231,18 +244,33 @@ export class AnalyticsService {
       this.prisma.scheduledNotification.count({
         where: { status: 'SCHEDULED' },
       }),
-      this.prisma.notificationDelivery.groupBy({
-        by: ['status'],
-        where: { createdAt: { gte: range.from, lte: range.to } },
-        _count: { _all: true },
-      }),
+      this.prisma.$queryRaw<
+        Array<{
+          submitted: bigint;
+          fcm_accepted: bigint;
+          failed_permanent: bigint;
+          failed_transient: bigint;
+        }>
+      >(Prisma.sql`
+        SELECT
+          COUNT(*) FILTER (WHERE d.status NOT IN ('QUEUED', 'CANCELLED')) AS submitted,
+          COUNT(*) FILTER (WHERE d.status = 'FCM_ACCEPTED') AS fcm_accepted,
+          COUNT(*) FILTER (WHERE d.status = 'FAILED_PERMANENT') AS failed_permanent,
+          COUNT(*) FILTER (WHERE d.status = 'FAILED_TRANSIENT') AS failed_transient
+        FROM notification_deliveries d
+        WHERE d.created_at >= ${range.from}
+          AND d.created_at <= ${range.to}
+          AND NOT EXISTS (
+            SELECT 1 FROM notification_deliveries r WHERE r.retry_of_delivery_id = d.id
+          )
+      `),
       this.prisma.notificationEvent.groupBy({
         by: ['eventType'],
         where: { occurredAtUtc: { gte: range.from, lte: range.to } },
         _count: { _all: true },
       }),
       this.prisma.notificationCampaign.findMany({
-        where: { deletedAt: null },
+        where: { deletedAt: null, createdAt: { gte: range.from, lte: range.to } },
         orderBy: { createdAt: 'desc' },
         take: 8,
         include: {
@@ -255,18 +283,11 @@ export class AnalyticsService {
       this.getDailySeries(range.from, range.to),
     ]);
 
-    let messagesSubmitted = 0;
-    let fcmAccepted = 0;
-    let failedPermanent = 0;
-    let failedTransient = 0;
-    for (const row of deliveryGroups) {
-      if (row.status !== DeliveryStatus.QUEUED && row.status !== DeliveryStatus.CANCELLED) {
-        messagesSubmitted += row._count._all;
-      }
-      if (row.status === DeliveryStatus.FCM_ACCEPTED) fcmAccepted += row._count._all;
-      if (row.status === DeliveryStatus.FAILED_PERMANENT) failedPermanent += row._count._all;
-      if (row.status === DeliveryStatus.FAILED_TRANSIENT) failedTransient += row._count._all;
-    }
+    const delRow = deliveryAggRows[0];
+    const messagesSubmitted = delRow ? Number(delRow.submitted) : 0;
+    const fcmAccepted = delRow ? Number(delRow.fcm_accepted) : 0;
+    const failedPermanent = delRow ? Number(delRow.failed_permanent) : 0;
+    const failedTransient = delRow ? Number(delRow.failed_transient) : 0;
     const failedSends = failedPermanent + failedTransient;
 
     let deliveryTelemetryReceived = 0;
@@ -286,6 +307,8 @@ export class AnalyticsService {
         preset: range.preset,
         from: range.from.toISOString(),
         to: range.to.toISOString(),
+        fromDate: toIstDateString(range.from),
+        toDate: toIstDateString(range.to),
         displayTimezone: ADMIN_DEFAULT_TIMEZONE,
       },
       summary: {
@@ -294,6 +317,7 @@ export class AnalyticsService {
         targetingEnabledGames,
         totalInstallations,
         activeInstallations,
+        newInstallationsInRange,
         totalCampaigns,
         scheduledCampaigns,
         messagesSubmitted,

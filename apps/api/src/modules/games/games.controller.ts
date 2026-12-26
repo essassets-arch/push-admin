@@ -23,6 +23,9 @@ export class GamesController {
     @Query('status') status?: GameStatus,
     @Query('targetingEnabled') targetingEnabled?: string,
     @Query('sort') sort?: string,
+    @Query('preset') preset?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
   ) {
     return this.gamesService.list({
       page: page ? Number(page) : 1,
@@ -31,6 +34,9 @@ export class GamesController {
       status,
       targetingEnabled,
       sort,
+      preset,
+      from,
+      to,
     });
   }
 

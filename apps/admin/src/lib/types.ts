@@ -466,13 +466,21 @@ export interface TemplateItem {
 }
 
 export interface OverviewAnalyticsResponse {
-  range: { preset: string; from: string; to: string; displayTimezone: string };
+  range: {
+    preset: string;
+    from: string;
+    to: string;
+    fromDate?: string;
+    toDate?: string;
+    displayTimezone: string;
+  };
   summary: {
     totalGames: number;
     activeGames: number;
     targetingEnabledGames: number;
     totalInstallations: number;
     activeInstallations: number;
+    newInstallationsInRange?: number;
     totalCampaigns: number;
     scheduledCampaigns: number;
     messagesSubmitted: number;

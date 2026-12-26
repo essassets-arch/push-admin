@@ -45,6 +45,13 @@ import {
   TableSkeleton,
   useToast,
 } from '@/components/ui/Primitives';
+import {
+  appendDateRangeParams,
+  createDateRangeState,
+  DateRangeFilterBar,
+  DATE_RANGE_PRESETS,
+  type DateRangeValue,
+} from '@/components/ui/DateRangeFilterBar';
 import { ApiError, apiFetch } from '@/lib/api-client';
 import { useAnalyticsRealtime } from '@/hooks/useAnalyticsRealtime';
 import { formatIstDateTime, formatNumber, formatPercent, humanStatusLabel } from '@/lib/format';
@@ -75,14 +82,6 @@ interface CampaignAnalyticsRow {
   };
 }
 
-const PRESETS = [
-  { key: 'today', label: 'Today' },
-  { key: 'yesterday', label: 'Yesterday' },
-  { key: '7d', label: 'Last 7 Days' },
-  { key: '30d', label: 'Last 30 Days' },
-  { key: 'custom', label: 'Custom' },
-] as const;
-
 const PLATFORMS = [
   { key: '', label: 'Android + iOS' },
   { key: 'ANDROID', label: 'Android' },
@@ -95,17 +94,6 @@ const MODAL_INPUT_CLS =
 function formatOptionalCount(val: number | null | undefined): string {
   if (val === null || val === undefined) return '—';
   return formatNumber(val);
-}
-
-function getIstDateString(offsetDays = 0): string {
-  const istMs = Date.now() + 5.5 * 60 * 60 * 1000 + offsetDays * 86_400_000;
-  return new Date(istMs).toISOString().slice(0, 10);
-}
-
-function shiftDateString(dateStr: string, deltaDays: number): string {
-  const base = new Date(`${dateStr}T00:00:00.000Z`);
-  if (Number.isNaN(base.getTime())) return getIstDateString(deltaDays);
-  return new Date(base.getTime() + deltaDays * 86_400_000).toISOString().slice(0, 10);
 }
 
 function formatShortDate(dateStr: string | null | undefined): string {
@@ -125,12 +113,7 @@ export default function AnalyticsPage() {
   const { pushToast } = useToast();
   const canRecordDownloads = hasPermission('games:write');
 
-  const [preset, setPreset] = useState('30d');
-  const [draftCustomFrom, setDraftCustomFrom] = useState(() => getIstDateString(-6));
-  const [draftCustomTo, setDraftCustomTo] = useState(() => getIstDateString(0));
-  const [appliedCustomFrom, setAppliedCustomFrom] = useState(() => getIstDateString(-6));
-  const [appliedCustomTo, setAppliedCustomTo] = useState(() => getIstDateString(0));
-  const [customRangeError, setCustomRangeError] = useState<string | null>(null);
+  const [dateRange, setDateRange] = useState<DateRangeValue>(() => createDateRangeState('30d'));
   const [gameId, setGameId] = useState('');
   const [platform, setPlatform] = useState('');
   const [gamesList, setGamesList] = useState<GameListItem[]>([]);
@@ -167,17 +150,12 @@ export default function AnalyticsPage() {
   }, []);
 
   const loadAnalytics = useCallback(async (silent = false) => {
-    if (preset === 'custom' && (!appliedCustomFrom || !appliedCustomTo)) return;
     if (!silent) {
       setLoading(true);
       setError(null);
     }
     try {
-      const qs = new URLSearchParams({ preset });
-      if (preset === 'custom') {
-        qs.set('from', new Date(`${appliedCustomFrom}T00:00:00.000+05:30`).toISOString());
-        qs.set('to', new Date(`${appliedCustomTo}T23:59:59.999+05:30`).toISOString());
-      }
+      const qs = appendDateRangeParams(new URLSearchParams(), dateRange);
       if (gameId) qs.set('gameId', gameId);
       if (platform) qs.set('platform', platform);
 
@@ -200,7 +178,7 @@ export default function AnalyticsPage() {
         setLoading(false);
       }
     }
-  }, [preset, appliedCustomFrom, appliedCustomTo, gameId, platform]);
+  }, [dateRange, gameId, platform]);
 
   const realtime = useAnalyticsRealtime({
     enabled: realtimeEnabled,
@@ -211,47 +189,10 @@ export default function AnalyticsPage() {
     },
   });
 
-  const handleSelectPreset = (nextPreset: string) => {
-    setCustomRangeError(null);
-    if (nextPreset === 'custom') {
-      const anchor = pub?.storeDownloads.latestAvailableDate || getIstDateString(0);
-      const defaultFrom = shiftDateString(anchor, -6);
-      setDraftCustomFrom(defaultFrom);
-      setDraftCustomTo(anchor);
-      setAppliedCustomFrom(defaultFrom);
-      setAppliedCustomTo(anchor);
-    }
-    setPreset(nextPreset);
-  };
-
-  const handleApplyCustomRange = (fromStr = draftCustomFrom, toStr = draftCustomTo) => {
-    if (!fromStr || !toStr) {
-      setCustomRangeError('Choose both a start date and an end date.');
-      return;
-    }
-    if (fromStr > toStr) {
-      setCustomRangeError('Start date must be on or before end date.');
-      return;
-    }
-    const diffDays =
-      (new Date(`${toStr}T00:00:00Z`).getTime() - new Date(`${fromStr}T00:00:00Z`).getTime()) /
-      86_400_000;
-    if (diffDays > 366) {
-      setCustomRangeError('Custom range cannot exceed 366 days.');
-      return;
-    }
-    setCustomRangeError(null);
-    setDraftCustomFrom(fromStr);
-    setDraftCustomTo(toStr);
-    setAppliedCustomFrom(fromStr);
-    setAppliedCustomTo(toStr);
-    setPreset('custom');
-  };
-
   const handleJumpToLatestStoreDay = () => {
     const latest = pub?.storeDownloads.latestAvailableDate;
     if (!latest) return;
-    handleApplyCustomRange(latest, latest);
+    setDateRange({ preset: 'custom', from: latest, to: latest });
   };
 
   useEffect(() => {
@@ -412,12 +353,12 @@ export default function AnalyticsPage() {
   }, [gameId, gamesList]);
 
   const activePresetLabel = useMemo(() => {
-    if (preset === 'custom' && appliedCustomFrom && appliedCustomTo) {
-      return appliedCustomFrom === appliedCustomTo
-        ? formatShortDate(appliedCustomFrom)
-        : `${formatShortDate(appliedCustomFrom)} – ${formatShortDate(appliedCustomTo)}`;
+    if (dateRange.preset === 'custom' && dateRange.from && dateRange.to) {
+      return dateRange.from === dateRange.to
+        ? formatShortDate(dateRange.from)
+        : `${formatShortDate(dateRange.from)} – ${formatShortDate(dateRange.to)}`;
     }
-    const base = PRESETS.find((p) => p.key === preset)?.label || 'Last 30 Days';
+    const base = DATE_RANGE_PRESETS.find((p) => p.key === dateRange.preset)?.label || 'Last 30 Days';
     if (pub?.storeDownloads.fromDate && pub?.storeDownloads.toDate) {
       const rangeText =
         pub.storeDownloads.fromDate === pub.storeDownloads.toDate
@@ -426,7 +367,7 @@ export default function AnalyticsPage() {
       return `${base} (${rangeText})`;
     }
     return base;
-  }, [preset, appliedCustomFrom, appliedCustomTo, pub]);
+  }, [dateRange, pub]);
   const activePlatformLabel = PLATFORMS.find((p) => p.key === platform)?.label || 'Android + iOS';
 
   return (
@@ -516,115 +457,60 @@ export default function AnalyticsPage() {
       )}
 
       {/* Unified Date + Platform + Game Filter Bar */}
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex flex-wrap items-center gap-1 rounded-2xl border border-[#ECEEF5] bg-white p-1.5 shadow-[0_2px_10px_rgba(15,23,42,0.03)] sm:rounded-full">
-          {PRESETS.map((p) => (
-            <button
-              key={p.key}
-              type="button"
-              onClick={() => handleSelectPreset(p.key)}
-              className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition-all cursor-pointer ${
-                preset === p.key
-                  ? 'bg-[#111318] text-white shadow-xs'
-                  : 'text-[#5D657A] hover:bg-[#F4F5FA] hover:text-[#0E1117]'
-              }`}
-            >
-              {p.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5">
-          {preset === 'custom' && (
-            <div className="flex flex-col gap-1">
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  handleApplyCustomRange();
-                }}
-                className="flex flex-wrap items-center gap-2 rounded-2xl border border-[#ECEEF5] bg-white px-3 py-1 sm:rounded-full"
-              >
-                <input
-                  id="analytics-custom-from"
-                  name="customFrom"
-                  type="date"
-                  aria-label="Start date"
-                  value={draftCustomFrom}
-                  max={getIstDateString(0)}
-                  onChange={(e) => {
-                    setDraftCustomFrom(e.target.value);
-                    setCustomRangeError(null);
-                  }}
-                  className="h-8 rounded-full border border-[#E2E5F0] bg-[#FAFBFD] px-3 text-xs text-[#0E1117]"
-                />
-                <span className="text-xs text-[#8E95A9]">to</span>
-                <input
-                  id="analytics-custom-to"
-                  name="customTo"
-                  type="date"
-                  aria-label="End date"
-                  value={draftCustomTo}
-                  max={getIstDateString(0)}
-                  onChange={(e) => {
-                    setDraftCustomTo(e.target.value);
-                    setCustomRangeError(null);
-                  }}
-                  className="h-8 rounded-full border border-[#E2E5F0] bg-[#FAFBFD] px-3 text-xs text-[#0E1117]"
-                />
-                <Button size="sm" type="submit" disabled={!draftCustomFrom || !draftCustomTo}>
-                  Apply
-                </Button>
-                {pub?.storeDownloads.latestAvailableDate && (
-                  <button
-                    type="button"
-                    onClick={handleJumpToLatestStoreDay}
-                    className="rounded-full bg-[#EEF0FF] px-2.5 py-1 text-[11px] font-semibold text-[#4F46E5] transition-colors hover:bg-[#DCE0FE] cursor-pointer whitespace-nowrap"
-                  >
-                    Latest ({formatShortDate(pub.storeDownloads.latestAvailableDate)})
-                  </button>
-                )}
-              </form>
-              {customRangeError && (
-                <p className="px-2 text-[11px] font-medium text-[#DC2626]">{customRangeError}</p>
-              )}
-            </div>
-          )}
-
-          {/* Platform Segmented Pill */}
-          <div className="inline-flex items-center gap-1 rounded-full border border-[#ECEEF5] bg-white p-1 shadow-[0_2px_8px_rgba(15,23,42,0.03)]">
-            {PLATFORMS.map((pl) => (
+      <DateRangeFilterBar
+        value={dateRange}
+        onChange={setDateRange}
+        defaultCustomEndDate={pub?.storeDownloads.latestAvailableDate}
+        idPrefix="analytics-date"
+        className="mb-5"
+        rightSlot={
+          <>
+            {dateRange.preset === 'custom' && pub?.storeDownloads.latestAvailableDate && (
               <button
-                key={pl.key || 'all'}
                 type="button"
-                onClick={() => setPlatform(pl.key)}
-                className={`rounded-full px-3 py-1.5 text-xs font-medium transition-all cursor-pointer ${
-                  platform === pl.key
-                    ? 'bg-[#EEF0FF] font-semibold text-[#4F46E5]'
-                    : 'text-[#5D657A] hover:text-[#0E1117]'
-                }`}
+                onClick={handleJumpToLatestStoreDay}
+                className="rounded-full bg-[#EEF0FF] px-3 py-1.5 text-[11px] font-semibold text-[#4F46E5] transition-colors hover:bg-[#DCE0FE] cursor-pointer whitespace-nowrap"
               >
-                {pl.label}
+                Latest Store Day ({formatShortDate(pub.storeDownloads.latestAvailableDate)})
               </button>
-            ))}
-          </div>
+            )}
 
-          <select
-            id="analytics-game-filter"
-            name="analyticsGameId"
-            aria-label="Filter analytics by game"
-            value={gameId}
-            onChange={(e) => setGameId(e.target.value)}
-            className="h-10 rounded-full border border-[#ECEEF5] bg-white pr-8 pl-4 text-xs font-medium text-[#0E1117] shadow-[0_2px_8px_rgba(15,23,42,0.03)] focus:border-[#8B92F6]"
-          >
-            <option value="">All Games</option>
-            {gamesList.map((g) => (
-              <option key={g.id} value={g.id}>
-                {g.name}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
+            {/* Platform Segmented Pill */}
+            <div className="inline-flex items-center gap-1 rounded-full border border-[#ECEEF5] bg-white p-1 shadow-[0_2px_8px_rgba(15,23,42,0.03)]">
+              {PLATFORMS.map((pl) => (
+                <button
+                  key={pl.key || 'all'}
+                  type="button"
+                  onClick={() => setPlatform(pl.key)}
+                  className={`rounded-full px-3 py-1.5 text-xs font-medium transition-all cursor-pointer ${
+                    platform === pl.key
+                      ? 'bg-[#EEF0FF] font-semibold text-[#4F46E5]'
+                      : 'text-[#5D657A] hover:text-[#0E1117]'
+                  }`}
+                >
+                  {pl.label}
+                </button>
+              ))}
+            </div>
+
+            <select
+              id="analytics-game-filter"
+              name="analyticsGameId"
+              aria-label="Filter analytics by game"
+              value={gameId}
+              onChange={(e) => setGameId(e.target.value)}
+              className="h-10 rounded-full border border-[#ECEEF5] bg-white pr-8 pl-4 text-xs font-medium text-[#0E1117] shadow-[0_2px_8px_rgba(15,23,42,0.03)] focus:border-[#8B92F6]"
+            >
+              <option value="">All Games</option>
+              {gamesList.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
+          </>
+        }
+      />
 
       {/* Honest Funnel Separation Notice */}
       <div className="mb-6 flex items-start gap-3 rounded-[22px] border border-[#DCE0FE] bg-[#F6F7FF] p-4 text-xs text-[#5D657A]">

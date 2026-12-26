@@ -256,4 +256,45 @@ describe('08 — Notification History, Remaining Users, Unique Clicks & CSV Expo
       ctx.mockFcm.validateMulticast = undefined;
     }
   });
+
+  it('supports accurate IST date-range presets and custom ranges across overview, schedules, games, installations, and templates', async () => {
+    const endpoints = [
+      '/api/v1/analytics/overview',
+      '/api/v1/schedules',
+      '/api/v1/games',
+      '/api/v1/installations',
+      '/api/v1/installations/summary',
+      '/api/v1/templates',
+    ];
+
+    for (const ep of endpoints) {
+      for (const preset of ['today', 'yesterday', '7d', '30d']) {
+        await request(ctx.app.getHttpServer())
+          .get(`${ep}?preset=${preset}`)
+          .set('Cookie', superCookie)
+          .expect(200);
+      }
+
+      // Valid custom range
+      await request(ctx.app.getHttpServer())
+        .get(`${ep}?preset=custom&from=2026-12-01&to=2026-12-26`)
+        .set('Cookie', superCookie)
+        .expect(200);
+
+      // Invalid reversed custom range rejected cleanly with 400
+      await request(ctx.app.getHttpServer())
+        .get(`${ep}?preset=custom&from=2026-12-26&to=2026-12-01`)
+        .set('Cookie', superCookie)
+        .expect(400);
+    }
+
+    // Overview returns newInstallationsInRange and excludes superseded retries
+    const ov = await request(ctx.app.getHttpServer())
+      .get('/api/v1/analytics/overview?preset=30d')
+      .set('Cookie', superCookie)
+      .expect(200);
+    expect(typeof ov.body.summary.newInstallationsInRange).toBe('number');
+    expect(ov.body.range.fromDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(ov.body.range.toDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
 });

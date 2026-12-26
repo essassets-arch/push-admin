@@ -17,6 +17,13 @@ import {
   TableSkeleton,
   useToast,
 } from '@/components/ui/Primitives';
+import {
+  appendDateRangeParams,
+  createDateRangeState,
+  DateRangeFilterBar,
+  formatDateRangeLabel,
+  type DateRangeValue,
+} from '@/components/ui/DateRangeFilterBar';
 import { ApiError, apiFetch, apiUploadNotificationImage } from '@/lib/api-client';
 import { optimizeNotificationImageForMobile } from '@/lib/image-optimize';
 import { formatIstDateTime, humanStatusLabel, languageLabel } from '@/lib/format';
@@ -39,6 +46,7 @@ export default function TemplatesPage() {
     totalPages: 1,
   });
 
+  const [dateRange, setDateRange] = useState<DateRangeValue>(() => createDateRangeState('30d'));
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [languageFilter, setLanguageFilter] = useState('');
@@ -82,7 +90,10 @@ export default function TemplatesPage() {
     setLoading(true);
     setError(null);
     try {
-      const qs = new URLSearchParams({ page: String(page), limit: '25' });
+      const qs = appendDateRangeParams(
+        new URLSearchParams({ page: String(page), limit: '25' }),
+        dateRange,
+      );
       if (debouncedSearch.trim()) qs.set('search', debouncedSearch.trim());
       if (languageFilter) qs.set('language', languageFilter);
       if (gameFilter) qs.set('gameId', gameFilter);
@@ -96,7 +107,7 @@ export default function TemplatesPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, debouncedSearch, languageFilter, gameFilter]);
+  }, [page, debouncedSearch, languageFilter, gameFilter, dateRange]);
 
   useEffect(() => {
     void loadTemplates();
@@ -220,6 +231,16 @@ export default function TemplatesPage() {
         }
       />
 
+      <DateRangeFilterBar
+        value={dateRange}
+        onChange={(next) => {
+          setDateRange(next);
+          setPage(1);
+        }}
+        idPrefix="templates-date"
+        className="mb-4"
+      />
+
       <Card padding="p-4" className="mb-5">
         <div className="flex flex-col gap-3 md:flex-row md:items-center">
           <div className="relative flex-1">
@@ -274,8 +295,8 @@ export default function TemplatesPage() {
       ) : items.length === 0 ? (
         <EmptyState
           icon={<FileText className="h-5 w-5" />}
-          title="No templates found"
-          description="Create reusable English or Hindi templates so your team can launch consistent campaigns faster."
+          title={`No templates updated (${formatDateRangeLabel(dateRange)})`}
+          description="Try another date range or create a reusable template so your team can launch consistent campaigns faster."
           action={
             canWrite ? (
               <Button size="sm" onClick={openCreate}>

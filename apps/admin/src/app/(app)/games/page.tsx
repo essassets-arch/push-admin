@@ -26,6 +26,13 @@ import {
   TableSkeleton,
   useToast,
 } from '@/components/ui/Primitives';
+import {
+  appendDateRangeParams,
+  createDateRangeState,
+  DateRangeFilterBar,
+  formatDateRangeLabel,
+  type DateRangeValue,
+} from '@/components/ui/DateRangeFilterBar';
 import { ApiError, apiFetch } from '@/lib/api-client';
 import { formatIstDateTime, formatNumber } from '@/lib/format';
 import type { GameListItem, PaginationMeta } from '@/lib/types';
@@ -45,6 +52,7 @@ export default function GamesPage() {
     total: 0,
     totalPages: 1,
   });
+  const [dateRange, setDateRange] = useState<DateRangeValue>(() => createDateRangeState('30d'));
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -90,7 +98,10 @@ export default function GamesPage() {
     setLoading(true);
     setError(null);
     try {
-      const qs = new URLSearchParams({ page: String(page), limit: '25' });
+      const qs = appendDateRangeParams(
+        new URLSearchParams({ page: String(page), limit: '25' }),
+        dateRange,
+      );
       if (debouncedSearch.trim()) qs.set('search', debouncedSearch.trim());
       if (statusFilter) qs.set('status', statusFilter);
       if (targetingFilter) qs.set('targetingEnabled', targetingFilter);
@@ -104,7 +115,7 @@ export default function GamesPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, debouncedSearch, statusFilter, targetingFilter]);
+  }, [page, debouncedSearch, statusFilter, targetingFilter, dateRange]);
 
   useEffect(() => {
     void loadGames();
@@ -247,6 +258,17 @@ export default function GamesPage() {
         }
       />
 
+      {/* Unified IST Date Range Filter Bar */}
+      <DateRangeFilterBar
+        value={dateRange}
+        onChange={(next) => {
+          setDateRange(next);
+          setPage(1);
+        }}
+        idPrefix="games-date"
+        className="mb-4"
+      />
+
       {/* Filter Toolbar */}
       <Card padding="p-4" className="mb-5">
         <div className="flex flex-col gap-3 md:flex-row md:items-center">
@@ -318,7 +340,9 @@ export default function GamesPage() {
                   <th className="px-6 py-3.5">Game &amp; Package ID</th>
                   <th className="px-4 py-3.5">Firebase App ID</th>
                   <th className="px-4 py-3.5">Status</th>
-                  <th className="px-4 py-3.5 text-right whitespace-nowrap">Active / Total</th>
+                  <th className="px-4 py-3.5 text-right whitespace-nowrap">
+                    Active / New ({formatDateRangeLabel(dateRange)})
+                  </th>
                   <th className="px-4 py-3.5 text-center">Targeting</th>
                   <th className="px-6 py-3.5 text-right">Actions</th>
                 </tr>

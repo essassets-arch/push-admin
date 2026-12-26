@@ -31,6 +31,9 @@ export class SchedulesController {
     @Query('status') status?: string,
     @Query('gameId') gameId?: string,
     @Query('search') search?: string,
+    @Query('preset') preset?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
   ) {
     return this.schedulesService.list({
       page: page ? Number(page) : 1,
@@ -38,6 +41,9 @@ export class SchedulesController {
       status,
       gameId,
       search,
+      preset,
+      from,
+      to,
     });
   }
 

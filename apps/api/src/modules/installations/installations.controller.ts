@@ -132,6 +132,9 @@ export class InstallationsController {
     @Query('attestationStatus') attestationStatus?: AttestationStatus,
     @Query('onlyStale') onlyStale?: string,
     @Query('onlyDuplicates') onlyDuplicates?: string,
+    @Query('preset') preset?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
   ) {
     return this.installationsService.listForAdmin({
       page: page ? Number(page) : 1,
@@ -147,6 +150,9 @@ export class InstallationsController {
       attestationStatus,
       onlyStale: onlyStale === 'true',
       onlyDuplicates: onlyDuplicates === 'true',
+      preset,
+      from,
+      to,
     });
   }
 
@@ -156,11 +162,17 @@ export class InstallationsController {
     @Query('gameId') gameId?: string,
     @Query('platform') platform?: AppPlatform,
     @Query('appVersion') appVersion?: string,
+    @Query('preset') preset?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
   ) {
     return this.installationsService.getSummaryForAdmin({
       gameId,
       platform,
       appVersion,
+      preset,
+      from,
+      to,
     });
   }
 

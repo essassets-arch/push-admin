@@ -7,6 +7,7 @@ import {
   isSafePublicHttpsUrl,
 } from '@ess-push/shared';
 import { AuthenticatedAdmin } from '../../common/decorators/auth.decorators';
+import { resolveOptionalIstDateRange } from '../../common/date/date-range.util';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { CreateTemplateDto, UpdateTemplateDto } from './templates.dto';
@@ -118,9 +119,23 @@ export class TemplatesService {
     };
   }
 
-  async list(params: { page?: number; limit?: number; gameId?: string; language?: string; search?: string }) {
+  async list(params: {
+    page?: number;
+    limit?: number;
+    gameId?: string;
+    language?: string;
+    search?: string;
+    preset?: string;
+    from?: string;
+    to?: string;
+  }) {
     const page = Math.max(1, Number(params.page || 1));
     const limit = Math.min(100, Math.max(1, Number(params.limit || 25)));
+    const range = resolveOptionalIstDateRange({
+      preset: params.preset,
+      from: params.from,
+      to: params.to,
+    });
     const where: Prisma.NotificationTemplateWhereInput = { deletedAt: null };
     if (params.gameId === 'general') {
       where.gameId = null;
@@ -128,6 +143,9 @@ export class TemplatesService {
       where.gameId = params.gameId;
     }
     if (params.language) where.language = params.language;
+    if (range) {
+      where.updatedAt = { gte: range.from, lte: range.to };
+    }
     if (params.search) {
       where.OR = [
         { name: { contains: params.search, mode: 'insensitive' } },

@@ -18,6 +18,13 @@ import {
   TableSkeleton,
   useToast,
 } from '@/components/ui/Primitives';
+import {
+  appendDateRangeParams,
+  createDateRangeState,
+  DateRangeFilterBar,
+  formatDateRangeLabel,
+  type DateRangeValue,
+} from '@/components/ui/DateRangeFilterBar';
 import { ApiError, apiFetch } from '@/lib/api-client';
 import { formatIstDateTime, formatNumber, formatUtcDateTime } from '@/lib/format';
 import type { PaginationMeta, ScheduleListItem } from '@/lib/types';
@@ -34,6 +41,7 @@ export default function ScheduledPage() {
     total: 0,
     totalPages: 1,
   });
+  const [dateRange, setDateRange] = useState<DateRangeValue>(() => createDateRangeState('30d'));
   const [statusFilter, setStatusFilter] = useState('');
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
@@ -49,7 +57,10 @@ export default function ScheduledPage() {
     setLoading(true);
     setError(null);
     try {
-      const qs = new URLSearchParams({ page: String(page), limit: '25' });
+      const qs = appendDateRangeParams(
+        new URLSearchParams({ page: String(page), limit: '25' }),
+        dateRange,
+      );
       if (statusFilter) qs.set('status', statusFilter);
       const res = await apiFetch<{ items: ScheduleListItem[]; pagination: PaginationMeta }>(
         `/schedules?${qs.toString()}`,
@@ -61,7 +72,7 @@ export default function ScheduledPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, statusFilter]);
+  }, [page, statusFilter, dateRange]);
 
   useEffect(() => {
     void loadSchedules();
@@ -141,6 +152,22 @@ export default function ScheduledPage() {
         }
       />
 
+      <DateRangeFilterBar
+        value={dateRange}
+        onChange={(next) => {
+          setDateRange(next);
+          setPage(1);
+        }}
+        allowFuture
+        idPrefix="scheduled-date"
+        className="mb-4"
+        rightSlot={
+          <span className="rounded-full border border-[#DCE0FE] bg-[#EEF0FF] px-3.5 py-1.5 font-mono text-xs font-medium text-[#4F46E5]">
+            Display Timezone: Asia/Kolkata (IST)
+          </span>
+        }
+      />
+
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex flex-wrap items-center gap-1 rounded-full border border-[#ECEEF5] bg-white p-1.5 shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
           {(['', 'SCHEDULED', 'EXECUTED', 'CANCELLED'] as const).map((st) => (
@@ -161,10 +188,6 @@ export default function ScheduledPage() {
             </button>
           ))}
         </div>
-
-        <span className="rounded-full border border-[#DCE0FE] bg-[#EEF0FF] px-3.5 py-1.5 font-mono text-xs font-medium text-[#4F46E5]">
-          Display Timezone: Asia/Kolkata (IST)
-        </span>
       </div>
 
       {loading ? (
@@ -174,8 +197,8 @@ export default function ScheduledPage() {
       ) : items.length === 0 ? (
         <EmptyState
           icon={<CalendarClock className="h-5 w-5" />}
-          title="No scheduled campaigns"
-          description="Schedule upcoming tournament announcements, festival rewards, or game updates from the notification composer."
+          title={`No scheduled campaigns (${formatDateRangeLabel(dateRange)})`}
+          description="No scheduled notifications match this date range. Try another date range or schedule a new campaign."
           action={
             hasPermission('campaigns:write') ? (
               <Link href="/send">

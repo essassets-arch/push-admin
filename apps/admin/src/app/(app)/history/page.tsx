@@ -45,6 +45,15 @@ import {
   TableSkeleton,
   useToast,
 } from '@/components/ui/Primitives';
+import {
+  appendDateRangeParams,
+  createDateRangeState,
+  DATE_RANGE_PRESETS,
+  DateRangeFilterBar,
+  getIstDateString,
+  type DateRangePreset,
+  type DateRangeValue,
+} from '@/components/ui/DateRangeFilterBar';
 import { ApiError, apiDownloadFile, apiFetch } from '@/lib/api-client';
 import { useAnalyticsRealtime } from '@/hooks/useAnalyticsRealtime';
 import { formatIstDateTime, formatNumber, formatPercent, humanStatusLabel } from '@/lib/format';
@@ -54,22 +63,8 @@ import type {
   NotificationHistoryResponse,
 } from '@/lib/types';
 
-const PRESETS = [
-  { key: 'all', label: 'All Time' },
-  { key: 'today', label: 'Today' },
-  { key: 'yesterday', label: 'Yesterday' },
-  { key: '7d', label: 'Last 7 Days' },
-  { key: '30d', label: 'Last 30 Days' },
-  { key: 'custom', label: 'Custom' },
-] as const;
-
 const FILTER_CLS =
   'h-10 rounded-full border border-[#E2E5F0] bg-[#FAFBFD] px-3.5 text-xs font-medium text-[#0E1117] transition-all focus:border-[#8B92F6] focus:bg-white focus:ring-2 focus:ring-[#EEF0FF]';
-
-function getIstDateString(offsetDays = 0): string {
-  const istMs = Date.now() + 5.5 * 60 * 60 * 1000 + offsetDays * 86_400_000;
-  return new Date(istMs).toISOString().slice(0, 10);
-}
 
 function formatShortDate(dateStr: string | null | undefined): string {
   if (!dateStr) return '';
@@ -94,13 +89,19 @@ function NotificationHistoryContent() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Filters
-  const [preset, setPreset] = useState(searchParams.get('preset') || '30d');
-  const [draftCustomFrom, setDraftCustomFrom] = useState(() => getIstDateString(-6));
-  const [draftCustomTo, setDraftCustomTo] = useState(() => getIstDateString(0));
-  const [appliedCustomFrom, setAppliedCustomFrom] = useState(() => getIstDateString(-6));
-  const [appliedCustomTo, setAppliedCustomTo] = useState(() => getIstDateString(0));
-  const [customRangeError, setCustomRangeError] = useState<string | null>(null);
+  // Unified IST Date Range Filter
+  const initialPresetParam = searchParams.get('preset');
+  const initialPreset: DateRangePreset =
+    initialPresetParam === 'today' ||
+    initialPresetParam === 'yesterday' ||
+    initialPresetParam === '7d' ||
+    initialPresetParam === '30d' ||
+    initialPresetParam === 'custom'
+      ? initialPresetParam
+      : '30d';
+  const [dateRange, setDateRange] = useState<DateRangeValue>(() =>
+    createDateRangeState(initialPreset),
+  );
 
   const [gameId, setGameId] = useState(searchParams.get('gameId') || '');
   const [status, setStatus] = useState(searchParams.get('status') || '');
@@ -134,14 +135,10 @@ function NotificationHistoryContent() {
 
   const buildQueryParams = useCallback(
     (includePaging = true) => {
-      const qs = new URLSearchParams({ preset, sortBy, sortDir });
+      const qs = appendDateRangeParams(new URLSearchParams({ sortBy, sortDir }), dateRange);
       if (includePaging) {
         qs.set('page', String(page));
         qs.set('limit', '20');
-      }
-      if (preset === 'custom') {
-        qs.set('from', appliedCustomFrom);
-        qs.set('to', appliedCustomTo);
       }
       if (gameId) qs.set('gameId', gameId);
       if (status) qs.set('status', status);
@@ -150,9 +147,7 @@ function NotificationHistoryContent() {
       return qs;
     },
     [
-      preset,
-      appliedCustomFrom,
-      appliedCustomTo,
+      dateRange,
       gameId,
       status,
       notificationType,
@@ -165,7 +160,6 @@ function NotificationHistoryContent() {
 
   const loadHistory = useCallback(
     async (silent = false) => {
-      if (preset === 'custom' && (!appliedCustomFrom || !appliedCustomTo)) return;
       if (!silent) {
         setLoading(true);
         setError(null);
@@ -187,7 +181,7 @@ function NotificationHistoryContent() {
         setRefreshing(false);
       }
     },
-    [preset, appliedCustomFrom, appliedCustomTo, buildQueryParams],
+    [buildQueryParams],
   );
 
   useEffect(() => {
@@ -215,45 +209,6 @@ function NotificationHistoryContent() {
     }, 4000);
     return () => clearInterval(timer);
   }, [autoRefresh, hasInFlight, loadHistory]);
-
-  const handleSelectPreset = (nextPreset: string) => {
-    setCustomRangeError(null);
-    if (nextPreset === 'custom') {
-      const fromDefault = getIstDateString(-6);
-      const toDefault = getIstDateString(0);
-      setDraftCustomFrom(fromDefault);
-      setDraftCustomTo(toDefault);
-      setAppliedCustomFrom(fromDefault);
-      setAppliedCustomTo(toDefault);
-    }
-    setPreset(nextPreset);
-    setPage(1);
-  };
-
-  const handleApplyCustomRange = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!draftCustomFrom || !draftCustomTo) {
-      setCustomRangeError('Choose both a start date and an end date.');
-      return;
-    }
-    if (draftCustomFrom > draftCustomTo) {
-      setCustomRangeError('Start date must be on or before end date.');
-      return;
-    }
-    const diffDays =
-      (new Date(`${draftCustomTo}T00:00:00Z`).getTime() -
-        new Date(`${draftCustomFrom}T00:00:00Z`).getTime()) /
-      86_400_000;
-    if (diffDays > 366) {
-      setCustomRangeError('Custom range cannot exceed 366 days.');
-      return;
-    }
-    setCustomRangeError(null);
-    setAppliedCustomFrom(draftCustomFrom);
-    setAppliedCustomTo(draftCustomTo);
-    setPreset('custom');
-    setPage(1);
-  };
 
   const handleExportCsv = async () => {
     setExporting(true);
@@ -320,13 +275,12 @@ function NotificationHistoryContent() {
   }, [gameId, games]);
 
   const activePresetLabel = useMemo(() => {
-    if (preset === 'all') return 'All Time';
-    if (preset === 'custom') {
-      return appliedCustomFrom === appliedCustomTo
-        ? formatShortDate(appliedCustomFrom)
-        : `${formatShortDate(appliedCustomFrom)} – ${formatShortDate(appliedCustomTo)}`;
+    if (dateRange.preset === 'custom') {
+      return dateRange.from === dateRange.to
+        ? formatShortDate(dateRange.from)
+        : `${formatShortDate(dateRange.from)} – ${formatShortDate(dateRange.to)}`;
     }
-    const base = PRESETS.find((p) => p.key === preset)?.label || 'Last 30 Days';
+    const base = DATE_RANGE_PRESETS.find((p) => p.key === dateRange.preset)?.label || 'Last 30 Days';
     if (data?.range.fromDate && data?.range.toDate) {
       const span =
         data.range.fromDate === data.range.toDate
@@ -335,7 +289,7 @@ function NotificationHistoryContent() {
       return `${base} (${span})`;
     }
     return base;
-  }, [preset, appliedCustomFrom, appliedCustomTo, data]);
+  }, [dateRange, data]);
 
   const summary = data?.summary;
   const audience = data?.audience;
@@ -417,68 +371,16 @@ function NotificationHistoryContent() {
         }
       />
 
-      {/* Date Range + Application Filter Bar */}
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex flex-wrap items-center gap-1 rounded-2xl border border-[#ECEEF5] bg-white p-1.5 shadow-[0_2px_10px_rgba(15,23,42,0.03)] sm:rounded-full">
-          {PRESETS.map((p) => (
-            <button
-              key={p.key}
-              type="button"
-              onClick={() => handleSelectPreset(p.key)}
-              className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition-all cursor-pointer ${
-                preset === p.key
-                  ? 'bg-[#111318] text-white shadow-xs'
-                  : 'text-[#5D657A] hover:bg-[#F4F5FA] hover:text-[#0E1117]'
-              }`}
-            >
-              {p.label}
-            </button>
-          ))}
-        </div>
-
-        {preset === 'custom' && (
-          <div className="flex flex-col gap-1">
-            <form
-              onSubmit={handleApplyCustomRange}
-              className="flex flex-wrap items-center gap-2 rounded-2xl border border-[#ECEEF5] bg-white px-3 py-1 sm:rounded-full"
-            >
-              <input
-                id="history-custom-from"
-                name="historyCustomFrom"
-                type="date"
-                aria-label="Start date"
-                value={draftCustomFrom}
-                max={getIstDateString(0)}
-                onChange={(e) => {
-                  setDraftCustomFrom(e.target.value);
-                  setCustomRangeError(null);
-                }}
-                className="h-8 rounded-full border border-[#E2E5F0] bg-[#FAFBFD] px-3 text-xs text-[#0E1117]"
-              />
-              <span className="text-xs text-[#8E95A9]">to</span>
-              <input
-                id="history-custom-to"
-                name="historyCustomTo"
-                type="date"
-                aria-label="End date"
-                value={draftCustomTo}
-                max={getIstDateString(0)}
-                onChange={(e) => {
-                  setDraftCustomTo(e.target.value);
-                  setCustomRangeError(null);
-                }}
-                className="h-8 rounded-full border border-[#E2E5F0] bg-[#FAFBFD] px-3 text-xs text-[#0E1117]"
-              />
-              <Button size="sm" type="submit">
-                Apply
-              </Button>
-            </form>
-            {customRangeError && (
-              <p className="px-2 text-[11px] font-medium text-[#DC2626]">{customRangeError}</p>
-            )}
-          </div>
-        )}
-      </div>
+      {/* Unified IST Date Range Filter Bar */}
+      <DateRangeFilterBar
+        value={dateRange}
+        onChange={(next) => {
+          setDateRange(next);
+          setPage(1);
+        }}
+        idPrefix="history-date"
+        className="mb-4"
+      />
 
       {/* Search, Game, Status, Type, Sort Toolbar */}
       <Card padding="p-4" className="mb-5">

@@ -44,6 +44,13 @@ import {
   StatusBadge,
   useToast,
 } from '@/components/ui/Primitives';
+import {
+  appendDateRangeParams,
+  createDateRangeState,
+  DateRangeFilterBar,
+  formatDateRangeLabel,
+  type DateRangeValue,
+} from '@/components/ui/DateRangeFilterBar';
 import { ApiError, apiFetch, apiUploadNotificationImage } from '@/lib/api-client';
 import { optimizeNotificationImageForMobile } from '@/lib/image-optimize';
 import {
@@ -188,14 +195,26 @@ function SendComposerContent() {
   const [selectedTestDeviceId, setSelectedTestDeviceId] = useState('');
   const [sendingTest, setSendingTest] = useState(false);
 
+  // Recent history date range filter
+  const [historyDateRange, setHistoryDateRange] = useState<DateRangeValue>(() =>
+    createDateRangeState('30d'),
+  );
+  const [loadingRecentHistory, setLoadingRecentHistory] = useState(false);
+
   const loadRecentHistory = useCallback(() => {
-    apiFetch<NotificationHistoryResponse>('/analytics/history?preset=all&page=1&limit=5')
+    setLoadingRecentHistory(true);
+    const qs = appendDateRangeParams(
+      new URLSearchParams({ page: '1', limit: '8' }),
+      historyDateRange,
+    );
+    apiFetch<NotificationHistoryResponse>(`/analytics/history?${qs.toString()}`)
       .then((res) => {
         setRecentHistory(res.items || []);
         setRecentHistoryTotal(res.pagination?.total ?? 0);
       })
-      .catch(() => undefined);
-  }, []);
+      .catch(() => undefined)
+      .finally(() => setLoadingRecentHistory(false));
+  }, [historyDateRange]);
 
   useEffect(() => {
     loadRecentHistory();
@@ -1513,31 +1532,47 @@ function SendComposerContent() {
         </div>
       </div>
 
-      {/* Recent Notification History Snapshot directly on /send */}
-      {recentHistory.length > 0 && (
-        <Card padding="p-0" className="mt-8 overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F1F3F9] px-6 py-4">
+      {/* Recent Notification History Snapshot directly on /send with Unified Date Filter */}
+      <Card padding="p-0" className="mt-8 overflow-hidden">
+        <div className="border-b border-[#F1F3F9] px-6 py-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#EEF0FF] text-[#4F46E5]">
                 <History className="h-4 w-4" />
               </span>
               <div>
                 <h2 className="font-display text-base font-bold text-[#0E1117]">
-                  Recent Notification History
+                  Recent Notification History ({formatNumber(recentHistoryTotal)})
                 </h2>
                 <p className="text-xs text-[#8E95A9]">
-                  Latest campaigns sent across your applications — click Details for full analytics or Duplicate to reuse.
+                  Campaigns sent in {formatDateRangeLabel(historyDateRange)} — click Details for full analytics or Duplicate to reuse.
                 </p>
               </div>
             </div>
             <Link
-              href="/history"
+              href={`/history?preset=${historyDateRange.preset}`}
               className="inline-flex items-center gap-1 rounded-full border border-[#ECEEF5] bg-[#FAFBFD] px-3.5 py-1.5 text-xs font-semibold text-[#0E1117] transition-colors hover:border-[#111318] hover:bg-[#111318] hover:text-white"
             >
               View Full History ({formatNumber(recentHistoryTotal)})
               <ArrowUpRight className="h-3.5 w-3.5" />
             </Link>
           </div>
+          <DateRangeFilterBar
+            value={historyDateRange}
+            onChange={setHistoryDateRange}
+            idPrefix="send-history-date"
+            className="mt-4 mb-0"
+          />
+        </div>
+        {loadingRecentHistory && recentHistory.length === 0 ? (
+          <div className="px-6 py-8 text-center text-xs text-[#8E95A9]">
+            Loading notification history...
+          </div>
+        ) : recentHistory.length === 0 ? (
+          <div className="px-6 py-8 text-center text-xs text-[#8E95A9]">
+            No campaigns sent in {formatDateRangeLabel(historyDateRange)}. Select another date range to view past sends.
+          </div>
+        ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead className="border-b border-[#F1F3F9] bg-[#FAFBFD] text-[11.5px] font-medium text-[#8E95A9]">
@@ -1629,8 +1664,8 @@ function SendComposerContent() {
               </tbody>
             </table>
           </div>
-        </Card>
-      )}
+        )}
+      </Card>
 
       {/* Send Test Device Picker Modal */}
       <Modal

@@ -37,37 +37,28 @@ import {
   StatusBadge,
   TableSkeleton,
 } from '@/components/ui/Primitives';
+import {
+  appendDateRangeParams,
+  createDateRangeState,
+  DateRangeFilterBar,
+  type DateRangeValue,
+} from '@/components/ui/DateRangeFilterBar';
 import { apiFetch } from '@/lib/api-client';
 import { formatIstDateTime, formatNumber, formatPercent, humanStatusLabel } from '@/lib/format';
 import type { OverviewAnalyticsResponse } from '@/lib/types';
 
-const PRESETS = [
-  { key: 'today', label: 'Today' },
-  { key: 'yesterday', label: 'Yesterday' },
-  { key: '7d', label: 'Last 7 Days' },
-  { key: '30d', label: 'Last 30 Days' },
-  { key: 'custom', label: 'Custom Range' },
-] as const;
-
 export default function OverviewPage() {
   const { hasPermission } = useAuth();
-  const [preset, setPreset] = useState<string>('30d');
-  const [customFrom, setCustomFrom] = useState('');
-  const [customTo, setCustomTo] = useState('');
+  const [dateRange, setDateRange] = useState<DateRangeValue>(() => createDateRangeState('30d'));
   const [data, setData] = useState<OverviewAnalyticsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const loadOverview = useCallback(async () => {
-    if (preset === 'custom' && (!customFrom || !customTo)) return;
     setLoading(true);
     setError(null);
     try {
-      const qs = new URLSearchParams({ preset });
-      if (preset === 'custom') {
-        qs.set('from', new Date(`${customFrom}T00:00:00+05:30`).toISOString());
-        qs.set('to', new Date(`${customTo}T23:59:59+05:30`).toISOString());
-      }
+      const qs = appendDateRangeParams(new URLSearchParams(), dateRange);
       const res = await apiFetch<OverviewAnalyticsResponse>(`/analytics/overview?${qs.toString()}`);
       setData(res);
     } catch (err) {
@@ -75,7 +66,7 @@ export default function OverviewPage() {
     } finally {
       setLoading(false);
     }
-  }, [preset, customFrom, customTo]);
+  }, [dateRange]);
 
   useEffect(() => {
     void loadOverview();
@@ -102,48 +93,13 @@ export default function OverviewPage() {
         }
       />
 
-      {/* Segmented Date Range Filter Bar */}
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex flex-wrap items-center gap-1 rounded-full border border-[#ECEEF5] bg-white p-1.5 shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
-          {PRESETS.map((p) => (
-            <button
-              key={p.key}
-              type="button"
-              onClick={() => setPreset(p.key)}
-              className={`rounded-full px-4 py-1.5 text-xs font-medium transition-all cursor-pointer ${
-                preset === p.key
-                  ? 'bg-[#111318] text-white shadow-xs'
-                  : 'text-[#5D657A] hover:bg-[#F4F5FA] hover:text-[#0E1117]'
-              }`}
-            >
-              {p.label}
-            </button>
-          ))}
-        </div>
-
-        {preset === 'custom' && (
-          <div className="flex flex-wrap items-center gap-2 rounded-full border border-[#ECEEF5] bg-white px-3 py-1.5 shadow-2xs">
-            <input
-              type="date"
-              aria-label="Start date"
-              value={customFrom}
-              onChange={(e) => setCustomFrom(e.target.value)}
-              className="h-8 rounded-full border border-[#E2E5F0] bg-[#FAFBFD] px-3 text-xs text-[#0E1117] focus:border-[#8B92F6] focus:bg-white"
-            />
-            <span className="text-xs text-[#8E95A9]">to</span>
-            <input
-              type="date"
-              aria-label="End date"
-              value={customTo}
-              onChange={(e) => setCustomTo(e.target.value)}
-              className="h-8 rounded-full border border-[#E2E5F0] bg-[#FAFBFD] px-3 text-xs text-[#0E1117] focus:border-[#8B92F6] focus:bg-white"
-            />
-            <Button size="sm" onClick={() => void loadOverview()} disabled={!customFrom || !customTo}>
-              Apply
-            </Button>
-          </div>
-        )}
-      </div>
+      {/* Unified IST Date Range Filter Bar */}
+      <DateRangeFilterBar
+        value={dateRange}
+        onChange={setDateRange}
+        idPrefix="overview-date"
+        className="mb-6"
+      />
 
       {loading && !data ? (
         <div className="space-y-6">
@@ -172,9 +128,9 @@ export default function OverviewPage() {
               icon={<Gamepad2 className="h-4 w-4" />}
             />
             <StatCard
-              label="Active Devices"
+              label="Active Subscribers"
               value={formatNumber(s.activeInstallations)}
-              meta={`${formatNumber(s.totalInstallations)} total registered`}
+              meta={`${formatNumber(s.newInstallationsInRange ?? 0)} new in range · ${formatNumber(s.totalInstallations)} total`}
               href="/devices?status=ACTIVE"
               accent="success"
               icon={<Smartphone className="h-4 w-4" />}
@@ -183,7 +139,7 @@ export default function OverviewPage() {
               label="Campaigns"
               value={formatNumber(s.totalCampaigns)}
               meta={`${formatNumber(s.messagesSubmitted)} messages submitted`}
-              href="/campaigns"
+              href="/history"
               icon={<BellRing className="h-4 w-4" />}
             />
             <StatCard
@@ -198,7 +154,7 @@ export default function OverviewPage() {
               label="Failed Sends"
               value={formatNumber(s.failedSends)}
               meta={`${formatNumber(s.failedTransient)} retryable · ${formatNumber(s.failedPermanent)} permanent`}
-              href="/campaigns?status=PARTIALLY_FAILED"
+              href="/history?status=PARTIALLY_FAILED"
               accent={s.failedSends > 0 ? 'danger' : 'default'}
               icon={<AlertTriangle className="h-4 w-4" />}
             />

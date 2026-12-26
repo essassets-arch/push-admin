@@ -32,6 +32,9 @@ export class TemplatesController {
     @Query('gameId') gameId?: string,
     @Query('language') language?: string,
     @Query('search') search?: string,
+    @Query('preset') preset?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
   ) {
     return this.templatesService.list({
       page: page ? Number(page) : 1,
@@ -39,6 +42,9 @@ export class TemplatesController {
       gameId,
       language,
       search,
+      preset,
+      from,
+      to,
     });
   }
 

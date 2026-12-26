@@ -15,6 +15,7 @@ import {
 } from '@prisma/client';
 import { isValidGameTopicForSlug, maskFcmToken } from '@ess-push/shared';
 import { CryptoService } from '../../common/crypto/crypto.service';
+import { resolveOptionalIstDateRange } from '../../common/date/date-range.util';
 import {
   AuthenticatedAdmin,
   AuthenticatedGameContext,
@@ -617,11 +618,22 @@ export class InstallationsService {
     attestationStatus?: AttestationStatus;
     onlyStale?: boolean;
     onlyDuplicates?: boolean;
+    preset?: string;
+    from?: string;
+    to?: string;
   }) {
     const page = Math.max(1, Number(params.page || 1));
     const limit = Math.min(100, Math.max(1, Number(params.limit || 25)));
+    const range = resolveOptionalIstDateRange({
+      preset: params.preset,
+      from: params.from,
+      to: params.to,
+    });
     const where: Prisma.DeviceInstallationWhereInput = { deletedAt: null };
 
+    if (range) {
+      where.createdAt = { gte: range.from, lte: range.to };
+    }
     if (params.gameId) where.gameId = params.gameId;
     if (params.platform) where.platform = params.platform;
     if (params.appVersion) where.appVersion = params.appVersion;
@@ -704,13 +716,24 @@ export class InstallationsService {
     gameId?: string;
     platform?: AppPlatform;
     appVersion?: string;
+    preset?: string;
+    from?: string;
+    to?: string;
   }) {
+    const range = resolveOptionalIstDateRange({
+      preset: params.preset,
+      from: params.from,
+      to: params.to,
+    });
     const where: Prisma.DeviceInstallationWhereInput = { deletedAt: null };
+    if (range) {
+      where.createdAt = { gte: range.from, lte: range.to };
+    }
     if (params.gameId) where.gameId = params.gameId;
     if (params.platform) where.platform = params.platform;
     if (params.appVersion) where.appVersion = params.appVersion;
 
-    const activeCutoff = new Date(Date.now() - 30 * 86_400_000);
+    const activeCutoff = range ? range.from : new Date(Date.now() - 30 * 86_400_000);
 
     const [games, matrix, active30dCount] = await Promise.all([
       this.prisma.game.findMany({
