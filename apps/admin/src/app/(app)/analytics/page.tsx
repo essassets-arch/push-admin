@@ -93,6 +93,24 @@ function formatOptionalCount(val: number | null | undefined): string {
   return formatNumber(val);
 }
 
+function getIstDateString(offsetDays = 0): string {
+  const istMs = Date.now() + 5.5 * 60 * 60 * 1000 + offsetDays * 86_400_000;
+  return new Date(istMs).toISOString().slice(0, 10);
+}
+
+function shiftDateString(dateStr: string, deltaDays: number): string {
+  const base = new Date(`${dateStr}T00:00:00.000Z`);
+  if (Number.isNaN(base.getTime())) return getIstDateString(deltaDays);
+  return new Date(base.getTime() + deltaDays * 86_400_000).toISOString().slice(0, 10);
+}
+
+function formatShortDate(dateStr: string | null | undefined): string {
+  if (!dateStr) return '';
+  const d = new Date(`${dateStr}T00:00:00.000Z`);
+  if (Number.isNaN(d.getTime())) return dateStr;
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+}
+
 function pctBarWidth(numerator: number, denominator: number): number {
   if (denominator <= 0 || numerator <= 0) return 0;
   return Math.min(100, Math.max(3, Math.round((numerator / denominator) * 100)));
@@ -104,8 +122,11 @@ export default function AnalyticsPage() {
   const canRecordDownloads = hasPermission('games:write');
 
   const [preset, setPreset] = useState('30d');
-  const [customFrom, setCustomFrom] = useState('');
-  const [customTo, setCustomTo] = useState('');
+  const [draftCustomFrom, setDraftCustomFrom] = useState(() => getIstDateString(-6));
+  const [draftCustomTo, setDraftCustomTo] = useState(() => getIstDateString(0));
+  const [appliedCustomFrom, setAppliedCustomFrom] = useState(() => getIstDateString(-6));
+  const [appliedCustomTo, setAppliedCustomTo] = useState(() => getIstDateString(0));
+  const [customRangeError, setCustomRangeError] = useState<string | null>(null);
   const [gameId, setGameId] = useState('');
   const [platform, setPlatform] = useState('');
   const [gamesList, setGamesList] = useState<GameListItem[]>([]);
@@ -141,14 +162,14 @@ export default function AnalyticsPage() {
   }, []);
 
   const loadAnalytics = useCallback(async () => {
-    if (preset === 'custom' && (!customFrom || !customTo)) return;
+    if (preset === 'custom' && (!appliedCustomFrom || !appliedCustomTo)) return;
     setLoading(true);
     setError(null);
     try {
       const qs = new URLSearchParams({ preset });
       if (preset === 'custom') {
-        qs.set('from', new Date(`${customFrom}T00:00:00+05:30`).toISOString());
-        qs.set('to', new Date(`${customTo}T23:59:59+05:30`).toISOString());
+        qs.set('from', new Date(`${appliedCustomFrom}T00:00:00.000+05:30`).toISOString());
+        qs.set('to', new Date(`${appliedCustomTo}T23:59:59.999+05:30`).toISOString());
       }
       if (gameId) qs.set('gameId', gameId);
       if (platform) qs.set('platform', platform);
@@ -168,7 +189,50 @@ export default function AnalyticsPage() {
     } finally {
       setLoading(false);
     }
-  }, [preset, customFrom, customTo, gameId, platform]);
+  }, [preset, appliedCustomFrom, appliedCustomTo, gameId, platform]);
+
+  const handleSelectPreset = (nextPreset: string) => {
+    setCustomRangeError(null);
+    if (nextPreset === 'custom') {
+      const anchor = pub?.storeDownloads.latestAvailableDate || getIstDateString(0);
+      const defaultFrom = shiftDateString(anchor, -6);
+      setDraftCustomFrom(defaultFrom);
+      setDraftCustomTo(anchor);
+      setAppliedCustomFrom(defaultFrom);
+      setAppliedCustomTo(anchor);
+    }
+    setPreset(nextPreset);
+  };
+
+  const handleApplyCustomRange = (fromStr = draftCustomFrom, toStr = draftCustomTo) => {
+    if (!fromStr || !toStr) {
+      setCustomRangeError('Choose both a start date and an end date.');
+      return;
+    }
+    if (fromStr > toStr) {
+      setCustomRangeError('Start date must be on or before end date.');
+      return;
+    }
+    const diffDays =
+      (new Date(`${toStr}T00:00:00Z`).getTime() - new Date(`${fromStr}T00:00:00Z`).getTime()) /
+      86_400_000;
+    if (diffDays > 366) {
+      setCustomRangeError('Custom range cannot exceed 366 days.');
+      return;
+    }
+    setCustomRangeError(null);
+    setDraftCustomFrom(fromStr);
+    setDraftCustomTo(toStr);
+    setAppliedCustomFrom(fromStr);
+    setAppliedCustomTo(toStr);
+    setPreset('custom');
+  };
+
+  const handleJumpToLatestStoreDay = () => {
+    const latest = pub?.storeDownloads.latestAvailableDate;
+    if (!latest) return;
+    handleApplyCustomRange(latest, latest);
+  };
 
   useEffect(() => {
     void loadAnalytics();
@@ -327,7 +391,22 @@ export default function AnalyticsPage() {
     return gamesList.find((g) => g.id === gameId)?.name || 'Selected game';
   }, [gameId, gamesList]);
 
-  const activePresetLabel = PRESETS.find((p) => p.key === preset)?.label || 'Last 30 Days';
+  const activePresetLabel = useMemo(() => {
+    if (preset === 'custom' && appliedCustomFrom && appliedCustomTo) {
+      return appliedCustomFrom === appliedCustomTo
+        ? formatShortDate(appliedCustomFrom)
+        : `${formatShortDate(appliedCustomFrom)} – ${formatShortDate(appliedCustomTo)}`;
+    }
+    const base = PRESETS.find((p) => p.key === preset)?.label || 'Last 30 Days';
+    if (pub?.storeDownloads.fromDate && pub?.storeDownloads.toDate) {
+      const rangeText =
+        pub.storeDownloads.fromDate === pub.storeDownloads.toDate
+          ? formatShortDate(pub.storeDownloads.fromDate)
+          : `${formatShortDate(pub.storeDownloads.fromDate)} – ${formatShortDate(pub.storeDownloads.toDate)}`;
+      return `${base} (${rangeText})`;
+    }
+    return base;
+  }, [preset, appliedCustomFrom, appliedCustomTo, pub]);
   const activePlatformLabel = PLATFORMS.find((p) => p.key === platform)?.label || 'Android + iOS';
 
   return (
@@ -363,7 +442,7 @@ export default function AnalyticsPage() {
             <button
               key={p.key}
               type="button"
-              onClick={() => setPreset(p.key)}
+              onClick={() => handleSelectPreset(p.key)}
               className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition-all cursor-pointer ${
                 preset === p.key
                   ? 'bg-[#111318] text-white shadow-xs'
@@ -377,25 +456,53 @@ export default function AnalyticsPage() {
 
         <div className="flex flex-wrap items-center gap-2.5">
           {preset === 'custom' && (
-            <div className="flex flex-wrap items-center gap-2 rounded-full border border-[#ECEEF5] bg-white px-3 py-1">
-              <input
-                type="date"
-                aria-label="Start date"
-                value={customFrom}
-                onChange={(e) => setCustomFrom(e.target.value)}
-                className="h-8 rounded-full border border-[#E2E5F0] bg-[#FAFBFD] px-3 text-xs text-[#0E1117]"
-              />
-              <span className="text-xs text-[#8E95A9]">to</span>
-              <input
-                type="date"
-                aria-label="End date"
-                value={customTo}
-                onChange={(e) => setCustomTo(e.target.value)}
-                className="h-8 rounded-full border border-[#E2E5F0] bg-[#FAFBFD] px-3 text-xs text-[#0E1117]"
-              />
-              <Button size="sm" onClick={() => void loadAnalytics()} disabled={!customFrom || !customTo}>
-                Apply
-              </Button>
+            <div className="flex flex-col gap-1">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleApplyCustomRange();
+                }}
+                className="flex flex-wrap items-center gap-2 rounded-2xl border border-[#ECEEF5] bg-white px-3 py-1 sm:rounded-full"
+              >
+                <input
+                  type="date"
+                  aria-label="Start date"
+                  value={draftCustomFrom}
+                  max={getIstDateString(0)}
+                  onChange={(e) => {
+                    setDraftCustomFrom(e.target.value);
+                    setCustomRangeError(null);
+                  }}
+                  className="h-8 rounded-full border border-[#E2E5F0] bg-[#FAFBFD] px-3 text-xs text-[#0E1117]"
+                />
+                <span className="text-xs text-[#8E95A9]">to</span>
+                <input
+                  type="date"
+                  aria-label="End date"
+                  value={draftCustomTo}
+                  max={getIstDateString(0)}
+                  onChange={(e) => {
+                    setDraftCustomTo(e.target.value);
+                    setCustomRangeError(null);
+                  }}
+                  className="h-8 rounded-full border border-[#E2E5F0] bg-[#FAFBFD] px-3 text-xs text-[#0E1117]"
+                />
+                <Button size="sm" type="submit" disabled={!draftCustomFrom || !draftCustomTo}>
+                  Apply
+                </Button>
+                {pub?.storeDownloads.latestAvailableDate && (
+                  <button
+                    type="button"
+                    onClick={handleJumpToLatestStoreDay}
+                    className="rounded-full bg-[#EEF0FF] px-2.5 py-1 text-[11px] font-semibold text-[#4F46E5] transition-colors hover:bg-[#DCE0FE] cursor-pointer whitespace-nowrap"
+                  >
+                    Latest ({formatShortDate(pub.storeDownloads.latestAvailableDate)})
+                  </button>
+                )}
+              </form>
+              {customRangeError && (
+                <p className="px-2 text-[11px] font-medium text-[#DC2626]">{customRangeError}</p>
+              )}
             </div>
           )}
 
@@ -505,14 +612,75 @@ export default function AnalyticsPage() {
                   )}
                 </div>
                 <div className="mt-4">
-                  <div className="font-display text-[34px] leading-none font-semibold tracking-tight text-[#0E1117] tabular-nums">
-                    {formatOptionalCount(pub.storeDownloads.totalDownloads)}
-                  </div>
-                  <p className="mt-2 text-xs text-[#8E95A9]">
-                    {pub.storeDownloads.hasStoreData
-                      ? `Play: ${formatOptionalCount(pub.storeDownloads.androidDownloads)} · App Store: ${formatOptionalCount(pub.storeDownloads.iosDownloads)}`
-                      : 'Store-reported downloads (Play / App Store)'}
-                  </p>
+                  {pub.storeDownloads.rangeStatus === 'PENDING_STORE_REPORT' ? (
+                    <>
+                      <div className="flex flex-wrap items-baseline gap-2">
+                        <span className="font-display text-[28px] leading-none font-semibold tracking-tight text-[#5D657A]">
+                          Pending
+                        </span>
+                        <span className="rounded-full bg-[#FFF8EB] px-2 py-0.5 text-[10.5px] font-semibold text-[#B45309]">
+                          24–48h store lag
+                        </span>
+                      </div>
+                      <p className="mt-2 text-xs leading-relaxed text-[#8E95A9]">
+                        Play &amp; App Store publish{' '}
+                        <strong className="font-medium text-[#5D657A]">
+                          {formatShortDate(pub.storeDownloads.fromDate)}
+                        </strong>{' '}
+                        reports 24–48h later.
+                        {pub.storeDownloads.latestAvailableDate && (
+                          <>
+                            {' '}
+                            Latest:{' '}
+                            <button
+                              type="button"
+                              onClick={handleJumpToLatestStoreDay}
+                              className="font-semibold text-[#4F46E5] underline-offset-2 hover:underline cursor-pointer"
+                            >
+                              {formatShortDate(pub.storeDownloads.latestAvailableDate)} (
+                              {formatNumber(pub.storeDownloads.latestAvailableDayDownloads ?? 0)})
+                            </button>
+                          </>
+                        )}
+                      </p>
+                    </>
+                  ) : pub.storeDownloads.rangeStatus === 'NO_DATA_IN_RANGE' ? (
+                    <>
+                      <div className="font-display text-[34px] leading-none font-semibold tracking-tight text-[#0E1117] tabular-nums">
+                        0
+                      </div>
+                      <p className="mt-2 text-xs text-[#8E95A9]">
+                        No store downloads in selected range
+                        {pub.storeDownloads.earliestAvailableDate &&
+                          pub.storeDownloads.latestAvailableDate &&
+                          ` · Synced ${formatShortDate(pub.storeDownloads.earliestAvailableDate)} – ${formatShortDate(pub.storeDownloads.latestAvailableDate)}`}
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <div className="font-display text-[34px] leading-none font-semibold tracking-tight text-[#0E1117] tabular-nums">
+                        {formatOptionalCount(pub.storeDownloads.totalDownloads)}
+                      </div>
+                      <p className="mt-2 text-xs text-[#8E95A9]">
+                        {pub.storeDownloads.hasStoreData ? (
+                          <>
+                            Play: {formatOptionalCount(pub.storeDownloads.androidDownloads)} · App
+                            Store: {formatOptionalCount(pub.storeDownloads.iosDownloads)}
+                            {pub.storeDownloads.latestAvailableDate &&
+                              pub.storeDownloads.toDate &&
+                              pub.storeDownloads.toDate > pub.storeDownloads.latestAvailableDate && (
+                                <span className="mt-0.5 block text-[11px] text-[#9DA4B8]">
+                                  Store reports finalized through{' '}
+                                  {formatShortDate(pub.storeDownloads.latestAvailableDate)}
+                                </span>
+                              )}
+                          </>
+                        ) : (
+                          'Store-reported downloads (Play / App Store)'
+                        )}
+                      </p>
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -526,16 +694,20 @@ export default function AnalyticsPage() {
                     <Smartphone className="h-4 w-4 text-[#0E1117]" />
                     <span>Registered</span>
                   </div>
-                  <ArrowUpRight className="h-4 w-4 text-[#8E95A9] transition-colors group-hover:text-[#0E1117]" />
+                  <div className="flex items-center gap-1.5">
+                    <span className="rounded-full bg-[#EEF0FF] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#4F46E5] tabular-nums">
+                      +{formatNumber(pub.devices.registeredInRange)} in range
+                    </span>
+                    <ArrowUpRight className="h-4 w-4 text-[#8E95A9] transition-colors group-hover:text-[#0E1117]" />
+                  </div>
                 </div>
                 <div className="mt-4">
                   <div className="font-display text-[34px] leading-none font-semibold tracking-tight text-[#0E1117] tabular-nums">
                     {formatNumber(pub.devices.totalRegistered)}
                   </div>
                   <p className="mt-2 text-xs text-[#8E95A9]">
-                    Android: {formatNumber(pub.devices.androidRegistered)} · iOS:{' '}
-                    {formatNumber(pub.devices.iosRegistered)} (+
-                    {formatNumber(pub.devices.registeredInRange)} in range)
+                    Total audience · Android: {formatNumber(pub.devices.androidRegistered)} · iOS:{' '}
+                    {formatNumber(pub.devices.iosRegistered)}
                   </p>
                 </div>
               </Link>
@@ -1109,10 +1281,28 @@ export default function AnalyticsPage() {
                         </div>
                       </td>
                       <td className="px-3 py-3.5 text-right font-mono text-xs font-semibold text-[#4F46E5] tabular-nums">
-                        {formatOptionalCount(row.storeDownloads)}
+                        {row.storeDownloads !== null ? (
+                          formatNumber(row.storeDownloads)
+                        ) : pub.storeDownloads.rangeStatus === 'PENDING_STORE_REPORT' ? (
+                          <span
+                            title="Play & App Store publish daily download reports 24–48 hours later"
+                            className="rounded-full bg-[#FFF8EB] px-2 py-0.5 font-sans text-[10.5px] font-medium text-[#B45309]"
+                          >
+                            Pending
+                          </span>
+                        ) : pub.storeDownloads.rangeStatus === 'NO_DATA_IN_RANGE' ? (
+                          <span className="text-[#8E95A9]">0</span>
+                        ) : (
+                          '—'
+                        )}
                       </td>
                       <td className="px-3 py-3.5 text-right font-mono text-xs font-semibold text-[#0E1117] tabular-nums">
-                        {formatNumber(row.totalRegistered)}
+                        <span>{formatNumber(row.totalRegistered)}</span>
+                        {row.registeredInRange > 0 && (
+                          <span className="ml-1 text-[10.5px] font-medium text-[#4F46E5]">
+                            (+{formatNumber(row.registeredInRange)})
+                          </span>
+                        )}
                       </td>
                       <td className="px-3 py-3.5 text-right font-mono text-xs text-[#5D657A] tabular-nums">
                         {formatNumber(row.activeDevices)}

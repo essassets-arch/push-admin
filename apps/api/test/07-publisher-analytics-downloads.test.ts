@@ -144,6 +144,34 @@ describe('07 — Publisher Analytics Funnel, Store Downloads Import & Device Bre
     expect(iosOnly.body.storeDownloads.totalDownloads).toBe(80);
     expect(iosOnly.body.storeDownloads.androidDownloads).toBeNull();
     expect(iosOnly.body.storeDownloads.iosDownloads).toBe(80);
+    expect(iosOnly.body.storeDownloads.rangeStatus).toBe('AVAILABLE');
+    expect(iosOnly.body.storeDownloads.latestAvailableDate).toBe(testReportDate);
+
+    // Date after latest published report date (e.g., Today / Yesterday store reporting lag) -> PENDING_STORE_REPORT
+    const pendingRes = await request(ctx.app.getHttpServer())
+      .get(
+        `/api/v1/analytics/publisher?preset=custom&from=2026-12-26&to=2026-12-26&gameId=${targetGame.id}`,
+      )
+      .set('Cookie', superCookie)
+      .expect(200);
+
+    expect(pendingRes.body.storeDownloads.hasStoreData).toBe(false);
+    expect(pendingRes.body.storeDownloads.hasAnyStoreData).toBe(true);
+    expect(pendingRes.body.storeDownloads.rangeStatus).toBe('PENDING_STORE_REPORT');
+    expect(pendingRes.body.storeDownloads.totalDownloads).toBeNull();
+    expect(pendingRes.body.storeDownloads.latestAvailableDate).toBe(testReportDate);
+    expect(pendingRes.body.storeDownloads.latestAvailableDayDownloads).toBe(530);
+
+    // Older date before any synced store download -> honest 0 (NO_DATA_IN_RANGE)
+    const olderEmptyRes = await request(ctx.app.getHttpServer())
+      .get(
+        `/api/v1/analytics/publisher?preset=custom&from=2026-11-01&to=2026-11-05&gameId=${targetGame.id}`,
+      )
+      .set('Cookie', superCookie)
+      .expect(200);
+
+    expect(olderEmptyRes.body.storeDownloads.rangeStatus).toBe('NO_DATA_IN_RANGE');
+    expect(olderEmptyRes.body.storeDownloads.totalDownloads).toBe(0);
   });
 
   it('rejects invalid platform filters and unknown packageIds cleanly', async () => {

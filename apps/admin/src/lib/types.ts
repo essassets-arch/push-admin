@@ -471,9 +471,17 @@ export interface PublisherAnalyticsResponse {
   filters: { gameId: string | null; platform: 'ANDROID' | 'IOS' | null };
   storeDownloads: {
     hasStoreData: boolean;
+    hasAnyStoreData?: boolean;
+    rangeStatus?: 'AVAILABLE' | 'PENDING_STORE_REPORT' | 'NO_DATA_IN_RANGE' | 'NOT_CONNECTED';
     totalDownloads: number | null;
     androidDownloads: number | null;
     iosDownloads: number | null;
+    fromDate?: string;
+    toDate?: string;
+    earliestAvailableDate?: string | null;
+    latestAvailableDate?: string | null;
+    latestAvailableDayDownloads?: number | null;
+    allTimeSyncedDownloads?: number;
     lastUpdatedAt: string | null;
     sources: string[];
   };

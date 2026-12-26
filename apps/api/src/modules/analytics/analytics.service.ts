@@ -132,20 +132,28 @@ export class AnalyticsService {
       return { from: start, to: end, preset };
     }
     if (preset === '7d') {
-      return { from: new Date(now.getTime() - 7 * 86_400_000), to: now, preset };
+      const start = new Date(startOfIstTodayUtc.getTime() - 6 * 86_400_000);
+      return { from: start, to: now, preset };
     }
     if (preset === '30d') {
-      return { from: new Date(now.getTime() - 30 * 86_400_000), to: now, preset };
+      const start = new Date(startOfIstTodayUtc.getTime() - 29 * 86_400_000);
+      return { from: start, to: now, preset };
     }
     if (preset === 'custom') {
       if (!filter.from || !filter.to) {
         throw new BadRequestException({
           code: 'CUSTOM_DATE_REQUIRED',
-          message: 'Custom date range requires both from and to ISO timestamps.',
+          message: 'Custom date range requires both from and to dates.',
         });
       }
-      const from = new Date(filter.from);
-      const to = new Date(filter.to);
+      const fromStr = filter.from.trim();
+      const toStr = filter.to.trim();
+      const from = /^\d{4}-\d{2}-\d{2}$/.test(fromStr)
+        ? new Date(`${fromStr}T00:00:00.000+05:30`)
+        : new Date(fromStr);
+      const to = /^\d{4}-\d{2}-\d{2}$/.test(toStr)
+        ? new Date(`${toStr}T23:59:59.999+05:30`)
+        : new Date(toStr);
       if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || from > to) {
         throw new BadRequestException({
           code: 'INVALID_DATE_RANGE',
@@ -161,7 +169,7 @@ export class AnalyticsService {
       return { from, to, preset: 'custom' };
     }
 
-    return { from: new Date(now.getTime() - 30 * 86_400_000), to: now, preset: '30d' };
+    return { from: new Date(startOfIstTodayUtc.getTime() - 29 * 86_400_000), to: now, preset: '30d' };
   }
 
   async getOverview(filter: DateRangeFilter) {
@@ -290,8 +298,10 @@ export class AnalyticsService {
     const validGameId = assertOptionalUuid(filter.gameId, 'gameId');
     const validPlatform = assertOptionalPlatform(filter.platform);
 
-    const fromDateOnly = parseDateOnlyUtc(toIstDateString(range.from));
-    const toDateOnly = parseDateOnlyUtc(toIstDateString(range.to));
+    const fromDateStr = toIstDateString(range.from);
+    const toDateStr = toIstDateString(range.to);
+    const fromDateOnly = parseDateOnlyUtc(fromDateStr);
+    const toDateOnly = parseDateOnlyUtc(toDateStr);
     const activeCutoff = new Date(Date.now() - ACTIVE_DEVICE_WINDOW_DAYS * 86_400_000);
 
     const instScopeWhere: Prisma.DeviceInstallationWhereInput = {
@@ -312,10 +322,14 @@ export class AnalyticsService {
       ...(validPlatform ? { installation: { platform: validPlatform } } : {}),
     };
 
-    const storeWhere: Prisma.GameStoreDownloadWhereInput = {
-      reportDate: { gte: fromDateOnly, lte: toDateOnly },
+    const storeScopeWhere: Prisma.GameStoreDownloadWhereInput = {
       ...(validGameId ? { gameId: validGameId } : {}),
       ...(validPlatform ? { platform: validPlatform } : {}),
+    };
+
+    const storeWhere: Prisma.GameStoreDownloadWhereInput = {
+      reportDate: { gte: fromDateOnly, lte: toDateOnly },
+      ...storeScopeWhere,
     };
 
     const [
@@ -326,6 +340,7 @@ export class AnalyticsService {
       activeInRangeGroups,
       storeGroups,
       storeLatest,
+      storeAllTimeBounds,
       deliveryGroups,
       eventGroups,
       recentClicksRaw,
@@ -384,9 +399,16 @@ export class AnalyticsService {
         _count: { _all: true },
       }),
       this.prisma.gameStoreDownload.findFirst({
-        where: storeWhere,
+        where: storeScopeWhere,
         orderBy: { updatedAt: 'desc' },
         select: { updatedAt: true },
+      }),
+      this.prisma.gameStoreDownload.aggregate({
+        where: storeScopeWhere,
+        _min: { reportDate: true },
+        _max: { reportDate: true },
+        _sum: { downloads: true },
+        _count: { _all: true },
       }),
       this.prisma.notificationDelivery.groupBy({
         by: ['gameId', 'status'],
@@ -661,8 +683,44 @@ export class AnalyticsService {
     const totalRegisteredInRange = registeredInRangeGroups.reduce((acc, r) => acc + r._count._all, 0);
     const totalActiveInRange = activeInRangeGroups.reduce((acc, r) => acc + r._count._all, 0);
 
+    const hasAnyStoreData = (storeAllTimeBounds._count._all ?? 0) > 0;
+    const earliestAvailableDate = storeAllTimeBounds._min.reportDate
+      ? storeAllTimeBounds._min.reportDate.toISOString().slice(0, 10)
+      : null;
+    const latestAvailableDate = storeAllTimeBounds._max.reportDate
+      ? storeAllTimeBounds._max.reportDate.toISOString().slice(0, 10)
+      : null;
+    const allTimeSyncedDownloads = storeAllTimeBounds._sum.downloads ?? 0;
+
+    let latestAvailableDayDownloads: number | null = null;
+    if (storeAllTimeBounds._max.reportDate) {
+      const latestDayAgg = await this.prisma.gameStoreDownload.aggregate({
+        where: {
+          ...storeScopeWhere,
+          reportDate: storeAllTimeBounds._max.reportDate,
+        },
+        _sum: { downloads: true },
+      });
+      latestAvailableDayDownloads = latestDayAgg._sum.downloads ?? 0;
+    }
+
     const hasStoreData = totalStoreRows > 0;
-    const totalDownloads = hasStoreData ? totalDownloadsSum : null;
+    let rangeStatus: 'AVAILABLE' | 'PENDING_STORE_REPORT' | 'NO_DATA_IN_RANGE' | 'NOT_CONNECTED';
+    let totalDownloads: number | null;
+
+    if (!hasAnyStoreData) {
+      rangeStatus = 'NOT_CONNECTED';
+      totalDownloads = null;
+    } else if (hasStoreData) {
+      rangeStatus = 'AVAILABLE';
+      totalDownloads = totalDownloadsSum;
+    } else if (latestAvailableDate && fromDateStr > latestAvailableDate) {
+      rangeStatus = 'PENDING_STORE_REPORT';
+      totalDownloads = null;
+    } else {
+      rangeStatus = 'NO_DATA_IN_RANGE';
+      totalDownloads = 0;
+    }
 
     const perGame = games.map((g) => {
       const dev = devByGame.get(g.id) ?? emptyDevAgg();
@@ -768,9 +826,17 @@ export class AnalyticsService {
       },
       storeDownloads: {
         hasStoreData,
+        hasAnyStoreData,
+        rangeStatus,
         totalDownloads,
         androidDownloads: androidDownloadsRows > 0 ? androidDownloadsSum : null,
         iosDownloads: iosDownloadsRows > 0 ? iosDownloadsSum : null,
+        fromDate: fromDateStr,
+        toDate: toDateStr,
+        earliestAvailableDate,
+        latestAvailableDate,
+        latestAvailableDayDownloads,
+        allTimeSyncedDownloads,
         lastUpdatedAt: storeLatest?.updatedAt.toISOString() ?? null,
         sources: Array.from(sourcesSet),
       },
