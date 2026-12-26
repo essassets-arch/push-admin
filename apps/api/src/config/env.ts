@@ -37,6 +37,17 @@ const EnvSchema = z.object({
   INSTALLATION_CREDENTIAL_TTL_SEC: z.coerce.number().int().min(300).max(604800).default(86400),
   MEDIA_UPLOAD_DIR: z.string().optional().default(''),
   PUBLIC_MEDIA_BASE_URL: z.string().optional().default(''),
+  GOOGLE_PLAY_REPORTS_BUCKET: z.string().optional().default(''),
+  APPLE_STORE_CONNECT_ISSUER_ID: z.string().optional().default(''),
+  APPLE_STORE_CONNECT_KEY_ID: z.string().optional().default(''),
+  APPLE_STORE_CONNECT_PRIVATE_KEY_PATH: z.string().optional().default(''),
+  APPLE_STORE_CONNECT_VENDOR_NUMBER: z.string().optional().default(''),
+  APPLE_APP_ID_MAP_JSON: z.string().optional().default(''),
+  STORE_DOWNLOADS_SYNC_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v !== 'false'),
+  STORE_DOWNLOADS_SYNC_INTERVAL_HOURS: z.coerce.number().int().min(1).max(24).default(6),
 });
 
 export type AppEnv = z.infer<typeof EnvSchema>;

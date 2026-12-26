@@ -8,10 +8,14 @@ import {
 import { getTrustedClientIp } from '../../common/rate-limit/rate-limit.service';
 import { ImportStoreDownloadsDto } from './analytics.dto';
 import { AnalyticsService } from './analytics.service';
+import { StoreDownloadsSyncService } from './store-downloads-sync.service';
 
 @Controller('analytics')
 export class AnalyticsController {
-  constructor(private readonly analyticsService: AnalyticsService) {}
+  constructor(
+    private readonly analyticsService: AnalyticsService,
+    private readonly storeDownloadsSyncService: StoreDownloadsSyncService,
+  ) {}
 
   @Get('overview')
   @RequirePermissions('overview:read')
@@ -73,6 +77,31 @@ export class AnalyticsController {
       ua: String(req.headers['user-agent'] || ''),
       requestId: req.requestId,
     });
+  }
+
+  @Get('store-downloads/sync-status')
+  @RequirePermissions('analytics:read')
+  getStoreDownloadsSyncStatus() {
+    return this.storeDownloadsSyncService.getSyncStatus();
+  }
+
+  @Post('store-downloads/sync')
+  @RequirePermissions('games:write')
+  syncStoreDownloadsNow(
+    @Query('daysBack') daysBack: string | undefined,
+    @CurrentAdmin() admin: AuthenticatedAdmin,
+    @Req() req: Request & { requestId?: string },
+  ) {
+    const parsedDays = daysBack ? Number(daysBack) : 35;
+    return this.storeDownloadsSyncService.syncAll(
+      { daysBack: Number.isFinite(parsedDays) ? parsedDays : 35 },
+      admin,
+      {
+        ip: getTrustedClientIp(req),
+        ua: String(req.headers['user-agent'] || ''),
+        requestId: req.requestId,
+      },
+    );
   }
 
   @Get('games')

@@ -73,10 +73,12 @@ services:
       HOST: 0.0.0.0
       PORT: 4400
       FIREBASE_SERVICE_ACCOUNT_PATH: /run/secrets/firebase-service-account.json
+      APPLE_STORE_CONNECT_PRIVATE_KEY_PATH: /run/secrets/apple-store-reports.p8
       MEDIA_UPLOAD_DIR: /app/uploads/notification-images
       PUBLIC_MEDIA_BASE_URL: https://push-api.emperorsmartsolutions.com
     volumes:
       - ./secrets/firebase-service-account.json:/run/secrets/firebase-service-account.json:ro
+      - ./secrets/apple-store-reports.p8:/run/secrets/apple-store-reports.p8:ro
       - ess_push_media_data:/app/uploads
     ports:
       # Strictly loopback only — never directly exposed to 0.0.0.0

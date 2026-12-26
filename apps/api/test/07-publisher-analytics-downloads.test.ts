@@ -1,5 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
+import {
+  decodeStoreCsvBuffer,
+  parseAppleSalesTsv,
+  parseGooglePlayOverviewCsv,
+} from '../src/modules/analytics/store-downloads-sync.service';
 import { createTestApp, loginAdmin, TestContext } from './helpers';
 
 describe('07 — Publisher Analytics Funnel, Store Downloads Import & Device Breakdown Summary', () => {
@@ -181,5 +186,33 @@ describe('07 — Publisher Analytics Funnel, Store Downloads Import & Device Bre
     expect(res.body.permissions).toHaveProperty('denied');
     expect(res.body.tokens).toHaveProperty('valid');
     expect(res.body.attestations).toHaveProperty('verified');
+  });
+
+  it('decodes Google Play UTF-16LE CSV reports and parses Apple Sales TSV excluding updates', () => {
+    const samplePlayCsv =
+      'Date,Package Name,Daily Device Installs,Daily Device Uninstalls,Install events\r\n' +
+      '2026-12-23,com.emperorsmartsolutions.carromclash,237,12,245\r\n' +
+      '2026-12-24,com.emperorsmartsolutions.carromclash,891,20,900\r\n';
+    const utf16Buf = Buffer.concat([
+      Buffer.from([0xff, 0xfe]),
+      Buffer.from(samplePlayCsv, 'utf16le'),
+    ]);
+    const decoded = decodeStoreCsvBuffer(utf16Buf);
+    const playRows = parseGooglePlayOverviewCsv(decoded);
+    expect(playRows).toEqual([
+      { reportDate: '2026-12-23', downloads: 237 },
+      { reportDate: '2026-12-24', downloads: 891 },
+    ]);
+
+    const sampleAppleTsv =
+      'Provider\tSKU\tTitle\tProduct Type Identifier\tUnits\tApple Identifier\n' +
+      'APPLE\tcarrom\tCarrom Clash: Club Tour\t1F\t15\t6843290784\n' +
+      'APPLE\tcarrom\tCarrom Clash: Club Tour\t7F\t42\t6843290784\n' +
+      'APPLE\tcarrom\tCarrom Clash: Club Tour\t1T\t6\t6843290784\n';
+    const appleRows = parseAppleSalesTsv(sampleAppleTsv);
+    expect(appleRows).toEqual([
+      { appleId: '6843290784', sku: 'carrom', title: 'Carrom Clash: Club Tour', units: 15 },
+      { appleId: '6843290784', sku: 'carrom', title: 'Carrom Clash: Club Tour', units: 6 },
+    ]);
   });
 });

@@ -14,6 +14,7 @@ import {
   Info,
   MousePointerClick,
   Plus,
+  RefreshCw,
   ShieldCheck,
   Smartphone,
   Upload,
@@ -43,7 +44,11 @@ import {
 } from '@/components/ui/Primitives';
 import { ApiError, apiFetch } from '@/lib/api-client';
 import { formatIstDateTime, formatNumber, formatPercent, humanStatusLabel } from '@/lib/format';
-import type { GameListItem, PublisherAnalyticsResponse } from '@/lib/types';
+import type {
+  GameListItem,
+  PublisherAnalyticsResponse,
+  StoreDownloadsSyncStatus,
+} from '@/lib/types';
 
 interface CampaignAnalyticsRow {
   id: string;
@@ -106,6 +111,8 @@ export default function AnalyticsPage() {
   const [gamesList, setGamesList] = useState<GameListItem[]>([]);
 
   const [pub, setPub] = useState<PublisherAnalyticsResponse | null>(null);
+  const [syncStatus, setSyncStatus] = useState<StoreDownloadsSyncStatus | null>(null);
+  const [syncingStores, setSyncingStores] = useState(false);
   const [campaignStats, setCampaignStats] = useState<CampaignAnalyticsRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -146,12 +153,16 @@ export default function AnalyticsPage() {
       if (gameId) qs.set('gameId', gameId);
       if (platform) qs.set('platform', platform);
 
-      const [pRes, cRes] = await Promise.all([
+      const [pRes, cRes, sRes] = await Promise.all([
         apiFetch<PublisherAnalyticsResponse>(`/analytics/publisher?${qs.toString()}`),
         apiFetch<{ items: CampaignAnalyticsRow[] }>(`/analytics/campaigns?${qs.toString()}&limit=25`),
+        apiFetch<StoreDownloadsSyncStatus>('/analytics/store-downloads/sync-status').catch(
+          () => null,
+        ),
       ]);
       setPub(pRes);
       setCampaignStats(cRes.items);
+      if (sRes) setSyncStatus(sRes);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load analytics.');
     } finally {
@@ -276,6 +287,41 @@ export default function AnalyticsPage() {
     }
   };
 
+  const handleSyncStoresNow = async () => {
+    setSyncingStores(true);
+    try {
+      const res = await apiFetch<NonNullable<StoreDownloadsSyncStatus['lastResult']>>(
+        '/analytics/store-downloads/sync?daysBack=45',
+        { method: 'POST' },
+      );
+      const gp = res.googlePlay;
+      const ap = res.appleAppStore;
+      const errors = [gp.error, ap.error].filter(Boolean);
+      if (errors.length > 0) {
+        pushToast({
+          type: 'error',
+          title: 'Store sync completed with warnings',
+          message: errors.join(' · '),
+        });
+      } else {
+        pushToast({
+          type: 'success',
+          title: 'Store downloads synced',
+          message: `Google Play: ${formatNumber(gp.downloadsSynced)} downloads (${gp.gamesMatched} games) · App Store: ${formatNumber(ap.downloadsSynced)} downloads.`,
+        });
+      }
+      await loadAnalytics();
+    } catch (err) {
+      pushToast({
+        type: 'error',
+        title: 'Store sync failed',
+        message: err instanceof ApiError ? err.message : 'Unable to sync store downloads.',
+      });
+    } finally {
+      setSyncingStores(false);
+    }
+  };
+
   const selectedGameName = useMemo(() => {
     if (!gameId) return 'All games';
     return gamesList.find((g) => g.id === gameId)?.name || 'Selected game';
@@ -292,9 +338,20 @@ export default function AnalyticsPage() {
         breadcrumbs={[{ label: 'Overview', href: '/overview' }, { label: 'Analytics' }]}
         actions={
           canRecordDownloads ? (
-            <Button onClick={() => setDownloadsModalOpen(true)}>
-              <Plus className="h-4 w-4" /> Record Store Downloads
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              {(syncStatus?.googlePlayConfigured || syncStatus?.appleConfigured) && (
+                <Button
+                  loading={syncingStores}
+                  onClick={() => void handleSyncStoresNow()}
+                >
+                  <RefreshCw className={`h-4 w-4 ${syncingStores ? 'animate-spin' : ''}`} />
+                  {syncingStores ? 'Syncing Stores...' : 'Sync Stores Now'}
+                </Button>
+              )}
+              <Button variant="secondary" onClick={() => setDownloadsModalOpen(true)}>
+                <Plus className="h-4 w-4" /> Record Downloads
+              </Button>
+            </div>
           ) : undefined
         }
       />
@@ -426,13 +483,25 @@ export default function AnalyticsPage() {
                     <span>Downloads</span>
                   </div>
                   {canRecordDownloads && (
-                    <button
-                      type="button"
-                      onClick={() => setDownloadsModalOpen(true)}
-                      className="rounded-full bg-[#EEF0FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#4F46E5] transition-colors hover:bg-[#DCE0FE] cursor-pointer"
-                    >
-                      {pub.storeDownloads.hasStoreData ? 'Import' : '+ Connect'}
-                    </button>
+                    syncStatus?.googlePlayConfigured || syncStatus?.appleConfigured ? (
+                      <button
+                        type="button"
+                        disabled={syncingStores}
+                        onClick={() => void handleSyncStoresNow()}
+                        className="inline-flex items-center gap-1 rounded-full bg-[#EDFBF3] px-2.5 py-0.5 text-[11px] font-semibold text-[#15803D] transition-colors hover:bg-[#D3F4E0] cursor-pointer disabled:opacity-50"
+                      >
+                        <RefreshCw className={`h-3 w-3 ${syncingStores ? 'animate-spin' : ''}`} />
+                        {syncingStores ? 'Syncing' : 'Live Sync'}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setDownloadsModalOpen(true)}
+                        className="rounded-full bg-[#EEF0FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#4F46E5] transition-colors hover:bg-[#DCE0FE] cursor-pointer"
+                      >
+                        {pub.storeDownloads.hasStoreData ? 'Import' : '+ Connect'}
+                      </button>
+                    )
                   )}
                 </div>
                 <div className="mt-4">
@@ -698,7 +767,7 @@ export default function AnalyticsPage() {
                     End-to-end messaging performance in selected date range, platform, and game scope.
                   </p>
                 </div>
-                <span className="rounded-full bg-[#F4F5FA] px-3 py-1 text-[11px] font-medium text-[#5D657A]">
+                <span className="shrink-0 whitespace-nowrap rounded-full bg-[#F4F5FA] px-3 py-1 text-[11px] font-medium text-[#5D657A]">
                   {activePresetLabel}
                 </span>
               </div>
@@ -1235,8 +1304,8 @@ export default function AnalyticsPage() {
                     onChange={(e) => setDlPlatform(e.target.value as 'ANDROID' | 'IOS')}
                     className={MODAL_INPUT_CLS}
                   >
-                    <option value="ANDROID">Android (Google Play)</option>
-                    <option value="IOS">iOS (App Store)</option>
+                    <option value="ANDROID">Android · Play</option>
+                    <option value="IOS">iOS · App Store</option>
                   </select>
                 </div>
                 <div>
@@ -1310,7 +1379,11 @@ export default function AnalyticsPage() {
             <div className="space-y-3">
               <div>
                 <label htmlFor="dl-csv" className="mb-1.5 block text-xs font-semibold text-[#5D657A]">
-                  Paste CSV Rows (`packageId,ANDROID|IOS,YYYY-MM-DD,downloads`)
+                  Paste CSV Rows (
+                  <code className="rounded bg-[#F4F5FA] px-1.5 py-0.5 font-mono text-[11px] text-[#0E1117]">
+                    packageId,ANDROID|IOS,YYYY-MM-DD,downloads
+                  </code>
+                  )
                 </label>
                 <textarea
                   id="dl-csv"

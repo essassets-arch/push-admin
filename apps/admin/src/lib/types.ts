@@ -545,6 +545,36 @@ export interface PublisherAnalyticsResponse {
   metricDefinitions: Record<string, string>;
 }
 
+export interface StoreDownloadsSyncStatus {
+  syncing: boolean;
+  googlePlayConfigured: boolean;
+  appleConfigured: boolean;
+  googlePlayBucket: string | null;
+  appleVendorNumber: string | null;
+  intervalHours: number;
+  lastResult: {
+    startedAt: string;
+    completedAt: string;
+    daysBack: number;
+    googlePlay: {
+      configured: boolean;
+      status: 'ok' | 'skipped' | 'error';
+      rowsUpserted: number;
+      downloadsSynced: number;
+      gamesMatched: number;
+      error: string | null;
+    };
+    appleAppStore: {
+      configured: boolean;
+      status: 'ok' | 'skipped' | 'error';
+      rowsUpserted: number;
+      downloadsSynced: number;
+      gamesMatched: number;
+      error: string | null;
+    };
+  } | null;
+}
+
 export interface DeviceBreakdownSummary {
   totalRegistered: number;
   activeDevices: number;
