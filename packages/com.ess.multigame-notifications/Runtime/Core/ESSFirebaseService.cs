@@ -556,6 +556,7 @@ namespace ESS.MultiGameNotifications.Core
     {
         public IESSPushProvider ActiveProvider { get; private set; }
         public AndroidNativeFidPushProvider NativeAndroidProvider { get; private set; }
+        public ESSiOSPushProvider NativeIosProvider { get; private set; }
 
         public IESSPushProvider ResolveProvider(
             ESSNotificationSettings settings,
@@ -564,6 +565,8 @@ namespace ESS.MultiGameNotifications.Core
             if (customOverride != null)
             {
                 ActiveProvider = customOverride;
+                NativeAndroidProvider = customOverride as AndroidNativeFidPushProvider;
+                NativeIosProvider = customOverride as ESSiOSPushProvider;
                 return ActiveProvider;
             }
 
@@ -579,11 +582,30 @@ namespace ESS.MultiGameNotifications.Core
                 }
             }
 
+            if (pref == ESSPushProviderPreference.NativeIosBridge)
+            {
+                var iosOnly = new ESSiOSPushProvider();
+                if (iosOnly.IsAvailable)
+                {
+                    NativeIosProvider = iosOnly;
+                    ActiveProvider = iosOnly;
+                    return ActiveProvider;
+                }
+            }
+
             var androidNative = new AndroidNativeFidPushProvider();
             if (androidNative.IsAvailable)
             {
                 NativeAndroidProvider = androidNative;
                 ActiveProvider = androidNative;
+                return ActiveProvider;
+            }
+
+            var iosNative = new ESSiOSPushProvider();
+            if (iosNative.IsAvailable)
+            {
+                NativeIosProvider = iosNative;
+                ActiveProvider = iosNative;
                 return ActiveProvider;
             }
 

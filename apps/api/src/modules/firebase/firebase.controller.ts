@@ -1,5 +1,6 @@
 import { Body, Controller, Get, NotFoundException, Post, Req } from '@nestjs/common';
-import { IsString, IsUUID, Matches, MaxLength, MinLength } from 'class-validator';
+import { AppPlatform } from '@prisma/client';
+import { IsEnum, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength } from 'class-validator';
 import type { Request } from 'express';
 import {
   AuthenticatedAdmin,
@@ -11,7 +12,7 @@ import { getTrustedClientIp } from '../../common/rate-limit/rate-limit.service';
 import { AuditService } from '../audit/audit.service';
 import { FirebaseMessagingService } from './firebase-messaging.service';
 
-class CreateFirebaseAndroidAppDto {
+class CreateFirebaseAppDto {
   @IsUUID()
   firebaseProjectId!: string;
 
@@ -21,9 +22,18 @@ class CreateFirebaseAndroidAppDto {
   firebaseAppId!: string;
 
   @IsString()
-  @Matches(/^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/)
+  @Matches(/^[a-zA-Z][a-zA-Z0-9_-]*(\.[a-zA-Z][a-zA-Z0-9_-]*)+$/)
   @MaxLength(180)
   packageName!: string;
+
+  @IsOptional()
+  @IsEnum(AppPlatform)
+  platform?: AppPlatform;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  appleTeamId?: string;
 
   @IsString()
   @MinLength(2)
@@ -61,10 +71,20 @@ export class FirebaseController {
     };
   }
 
+  @Post('apps')
+  @RequirePermissions('firebase:write')
+  registerApp(
+    @Body() dto: CreateFirebaseAppDto,
+    @CurrentAdmin() admin: AuthenticatedAdmin,
+    @Req() req: Request & { requestId?: string },
+  ) {
+    return this.registerAndroidApp(dto, admin, req);
+  }
+
   @Post('android-apps')
   @RequirePermissions('firebase:write')
   async registerAndroidApp(
-    @Body() dto: CreateFirebaseAndroidAppDto,
+    @Body() dto: CreateFirebaseAppDto,
     @CurrentAdmin() admin: AuthenticatedAdmin,
     @Req() req: Request & { requestId?: string },
   ) {
@@ -72,11 +92,15 @@ export class FirebaseController {
     if (!project) {
       throw new NotFoundException({ code: 'FIREBASE_PROJECT_NOT_FOUND', message: 'Firebase project not found.' });
     }
+    const platform =
+      dto.platform ?? (dto.firebaseAppId.includes(':ios:') ? AppPlatform.IOS : AppPlatform.ANDROID);
     const app = await this.prisma.firebaseAndroidApp.create({
       data: {
         firebaseProjectId: project.id,
         firebaseAppId: dto.firebaseAppId.trim(),
         packageName: dto.packageName.trim(),
+        platform,
+        appleTeamId: dto.appleTeamId?.trim() || null,
         displayName: dto.displayName.trim(),
       },
     });
@@ -84,7 +108,7 @@ export class FirebaseController {
       actorAdminId: admin.id,
       actorEmail: admin.email,
       actorRole: admin.role,
-      action: 'FIREBASE_ANDROID_APP_REGISTERED',
+      action: platform === AppPlatform.IOS ? 'FIREBASE_IOS_APP_REGISTERED' : 'FIREBASE_ANDROID_APP_REGISTERED',
       resourceType: 'firebase_android_app',
       resourceId: app.id,
       afterJson: app,

@@ -274,6 +274,8 @@ model FirebaseAndroidApp {
   firebaseProjectId String          @map("firebase_project_id") @db.Uuid
   firebaseAppId     String          @unique @map("firebase_app_id") @db.VarChar(128)
   packageName       String          @map("package_name") @db.VarChar(180)
+  platform          AppPlatform     @default(ANDROID)
+  appleTeamId       String?         @map("apple_team_id") @db.VarChar(32)
   displayName       String          @map("display_name") @db.VarChar(120)
   active            Boolean         @default(true)
   createdAt         DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -283,8 +285,9 @@ model FirebaseAndroidApp {
   gameLinks       GameFirebaseApp[]
   installations   DeviceInstallation[]
 
-  @@unique([firebaseProjectId, packageName])
+  @@unique([firebaseProjectId, packageName, platform])
   @@index([firebaseProjectId])
+  @@index([platform, active])
   @@map("firebase_android_apps")
 }
 
@@ -292,6 +295,7 @@ model GameFirebaseApp {
   id                   String             @id @default(uuid()) @db.Uuid
   gameId               String             @map("game_id") @db.Uuid
   firebaseAndroidAppId String             @map("firebase_android_app_id") @db.Uuid
+  platform             AppPlatform        @default(ANDROID)
   isPrimary            Boolean            @default(true) @map("is_primary")
   verifiedAt           DateTime           @default(now()) @map("verified_at") @db.Timestamptz(6)
   createdAt            DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -301,6 +305,7 @@ model GameFirebaseApp {
 
   @@unique([gameId, firebaseAndroidAppId])
   @@index([firebaseAndroidAppId])
+  @@index([gameId, platform, isPrimary])
   @@map("game_firebase_apps")
 }
 

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Xml;
 using ESS.MultiGameNotifications.Core;
 using ESS.MultiGameNotifications.Utilities;
 using UnityEditor;
@@ -252,6 +253,12 @@ namespace ESS.MultiGameNotifications.Editor
 
             try
             {
+                foreach (string p8Path in Directory.EnumerateFiles(assetsFolderPath, "*.p8", SearchOption.AllDirectories))
+                {
+                    report.AddError("FORBIDDEN_APNS_P8_KEY",
+                        $"SECURITY VIOLATION: Apple APNs private key (.p8) detected inside Unity Assets: {p8Path}. Upload .p8 ONLY to Firebase Console; never bundle it in Unity.");
+                }
+
                 foreach (string filePath in Directory.EnumerateFiles(assetsFolderPath, "*.json", SearchOption.AllDirectories))
                 {
                     string fileName = Path.GetFileName(filePath);
@@ -437,6 +444,209 @@ namespace ESS.MultiGameNotifications.Editor
             return report;
         }
 
+        public static ESSValidationReport ValidateGoogleServiceInfoPlist(
+            string plistXml,
+            string expectedBundleId,
+            string expectedProjectId,
+            string expectedIosAppId)
+        {
+            var report = new ESSValidationReport();
+
+            if (string.IsNullOrWhiteSpace(plistXml))
+            {
+                report.AddError("PLIST_EMPTY", "GoogleService-Info.plist content is empty.");
+                return report;
+            }
+
+            if (plistXml.IndexOf("BEGIN PRIVATE KEY", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                plistXml.IndexOf("service_account", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                report.AddError("SECRET_LEAK_IN_PLIST",
+                    "CRITICAL: GoogleService-Info.plist appears to contain a private key! Remove immediately.");
+                return report;
+            }
+
+            var values = new Dictionary<string, string>(StringComparer.Ordinal);
+            try
+            {
+                var readerSettings = new XmlReaderSettings
+                {
+                    DtdProcessing = DtdProcessing.Ignore,
+                    XmlResolver = null,
+                    IgnoreComments = true,
+                    IgnoreWhitespace = true
+                };
+
+                var doc = new XmlDocument { XmlResolver = null };
+                using (var sr = new StringReader(plistXml))
+                using (var reader = XmlReader.Create(sr, readerSettings))
+                {
+                    doc.Load(reader);
+                }
+
+                XmlNode dictNode = doc.SelectSingleNode("/plist/dict");
+                if (dictNode != null)
+                {
+                    string currentKey = null;
+                    foreach (XmlNode child in dictNode.ChildNodes)
+                    {
+                        if (child.NodeType != XmlNodeType.Element)
+                        {
+                            continue;
+                        }
+
+                        if (string.Equals(child.Name, "key", StringComparison.Ordinal))
+                        {
+                            currentKey = child.InnerText?.Trim();
+                        }
+                        else if (!string.IsNullOrEmpty(currentKey))
+                        {
+                            if (string.Equals(child.Name, "string", StringComparison.Ordinal))
+                            {
+                                values[currentKey] = child.InnerText?.Trim() ?? string.Empty;
+                            }
+                            else if (string.Equals(child.Name, "true", StringComparison.Ordinal) ||
+                                     string.Equals(child.Name, "false", StringComparison.Ordinal))
+                            {
+                                values[currentKey] = child.Name;
+                            }
+                            currentKey = null;
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                report.AddError("PLIST_INVALID_XML", $"GoogleService-Info.plist is not valid XML: {ex.Message}");
+                return report;
+            }
+
+            values.TryGetValue("PROJECT_ID", out string projectId);
+            values.TryGetValue("GCM_SENDER_ID", out string senderId);
+            values.TryGetValue("BUNDLE_ID", out string bundleId);
+            values.TryGetValue("GOOGLE_APP_ID", out string googleAppId);
+
+            report.DetectedProjectId = projectId ?? string.Empty;
+            report.DetectedProjectNumber = senderId ?? string.Empty;
+            report.DetectedPackageName = bundleId ?? string.Empty;
+            report.DetectedFirebaseAppId = googleAppId ?? string.Empty;
+            report.ClientCount = string.IsNullOrWhiteSpace(bundleId) ? 0 : 1;
+
+            if (string.IsNullOrWhiteSpace(projectId))
+            {
+                report.AddError("PLIST_MISSING_PROJECT_ID", "GoogleService-Info.plist is missing PROJECT_ID.");
+            }
+            else if (!string.IsNullOrWhiteSpace(expectedProjectId) &&
+                     !string.Equals(projectId, expectedProjectId.Trim(), StringComparison.Ordinal))
+            {
+                report.AddError("PLIST_PROJECT_MISMATCH",
+                    $"GoogleService-Info.plist PROJECT_ID '{projectId}' does not match expected '{expectedProjectId}'.");
+            }
+
+            if (string.IsNullOrWhiteSpace(bundleId))
+            {
+                report.AddError("PLIST_MISSING_BUNDLE_ID", "GoogleService-Info.plist is missing BUNDLE_ID.");
+            }
+            else if (!string.IsNullOrWhiteSpace(expectedBundleId) &&
+                     !string.Equals(bundleId, expectedBundleId.Trim(), StringComparison.Ordinal))
+            {
+                report.AddError("PLIST_BUNDLE_MISMATCH",
+                    $"GoogleService-Info.plist BUNDLE_ID '{bundleId}' does not match expected '{expectedBundleId}'.");
+            }
+
+            if (string.IsNullOrWhiteSpace(googleAppId) || !googleAppId.Contains(":ios:"))
+            {
+                report.AddError("PLIST_INVALID_APP_ID",
+                    $"GoogleService-Info.plist has an invalid iOS GOOGLE_APP_ID '{googleAppId}'.");
+            }
+            else if (!string.IsNullOrWhiteSpace(expectedIosAppId) &&
+                     !string.Equals(googleAppId, expectedIosAppId.Trim(), StringComparison.Ordinal))
+            {
+                report.AddError("PLIST_APP_ID_MISMATCH",
+                    $"GoogleService-Info.plist GOOGLE_APP_ID '{googleAppId}' does not match expected '{expectedIosAppId}'.");
+            }
+
+            if (report.IsValid)
+            {
+                report.AddInfo("PLIST_VERIFIED",
+                    $"Verified GoogleService-Info.plist ({bundleId} -> {googleAppId} in {projectId}).");
+            }
+
+            return report;
+        }
+
+        public static ESSValidationReport ValidateIosProjectSetup(
+            ESSNotificationSettings settings,
+            string projectRootPath,
+            string unityIosBundleId,
+            bool isReleaseBuild = false)
+        {
+            var report = new ESSValidationReport();
+
+            if (ReferenceEquals(settings, null))
+            {
+                report.AddError("SETTINGS_MISSING", "ESSNotificationSettings asset is null.");
+                return report;
+            }
+
+            if (!settings.ValidateBasicFieldsForPlatform(RuntimePlatform.IPhonePlayer, out string basicErr))
+            {
+                report.AddError("IOS_SETTINGS_INVALID", basicErr);
+            }
+
+            string expectedBundle = settings.GetExpectedPackageIdForPlatform(RuntimePlatform.IPhonePlayer);
+            CheckNoPlaceholderOrSecret(report, "ExpectedIosBundleId", expectedBundle);
+            CheckNoPlaceholderOrSecret(report, "ExpectedIosFirebaseAppId", settings.ExpectedIosFirebaseAppId);
+            CheckNoPlaceholderOrSecret(report, "BackendBaseUrl", settings.BackendBaseUrl);
+
+            if (!string.IsNullOrWhiteSpace(unityIosBundleId) &&
+                !string.Equals(expectedBundle, unityIosBundleId.Trim(), StringComparison.Ordinal))
+            {
+                report.AddError("IOS_BUNDLE_MISMATCH",
+                    $"Expected iOS Bundle ID ('{expectedBundle}') does not match Unity iOS applicationIdentifier ('{unityIosBundleId}').");
+            }
+
+            if (string.IsNullOrWhiteSpace(settings.BackendBaseUrl))
+            {
+                report.AddError("BACKEND_URL_MISSING", "BackendBaseUrl must be configured.");
+            }
+            else if (!Uri.TryCreate(settings.BackendBaseUrl.Trim(), UriKind.Absolute, out Uri uri))
+            {
+                report.AddError("BACKEND_URL_INVALID", $"BackendBaseUrl '{settings.BackendBaseUrl}' is not a valid URL.");
+            }
+            else if (string.Equals(uri.Scheme, "http", StringComparison.OrdinalIgnoreCase) &&
+                     (isReleaseBuild || !settings.AllowCleartextHttpInDevBuilds))
+            {
+                report.AddError("BACKEND_URL_INSECURE",
+                    "BackendBaseUrl uses cleartext HTTP. HTTPS is mandatory for iOS App Transport Security and release builds.");
+            }
+
+            if (string.IsNullOrWhiteSpace(projectRootPath))
+            {
+                return report;
+            }
+
+            string assetsDir = Path.Combine(projectRootPath, "Assets");
+            report.Merge(ScanDirectoryForForbiddenSecrets(assetsDir));
+
+            string plistPath = Path.Combine(assetsDir, "Plugins", "iOS", "GoogleService-Info.plist");
+            if (!File.Exists(plistPath))
+            {
+                report.AddError("PLIST_FILE_MISSING",
+                    $"Missing game-specific GoogleService-Info.plist at '{plistPath}'. Copy ONLY this game's verified iOS config from the ESS vault.");
+            }
+            else
+            {
+                report.Merge(ValidateGoogleServiceInfoPlist(
+                    File.ReadAllText(plistPath),
+                    expectedBundle,
+                    settings.ExpectedFirebaseProjectId,
+                    settings.ExpectedIosFirebaseAppId));
+            }
+
+            return report;
+        }
+
         [MenuItem("Tools/ESS Notifications/Validate Push Setup")]
         public static void RunMenuValidation()
         {
@@ -558,6 +768,49 @@ namespace ESS.MultiGameNotifications.Editor
 
                 throw new BuildFailedException(
                     "ESS.MultiGameNotifications Android pre-build validation failed:\n - " + summary);
+            }
+        }
+    }
+
+    /// <summary>
+    /// iOS build-time safety guard ensuring GoogleService-Info.plist matches the game's
+    /// Bundle ID &amp; Firebase iOS App ID and that zero .p8 or service-account secrets exist in Assets/.
+    /// </summary>
+    public sealed class ESSIosPushPreprocessValidator : IPreprocessBuildWithReport
+    {
+        public int callbackOrder => 11;
+
+        public void OnPreprocessBuild(BuildReport report)
+        {
+            if (report == null || report.summary.platform != BuildTarget.iOS)
+            {
+                return;
+            }
+
+            ESSNotificationSettings settings = Resources.Load<ESSNotificationSettings>("ESSNotificationSettings");
+            if (settings == null || !settings.EnableNotifications)
+            {
+                return;
+            }
+
+            string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+            string iosBundleId = PlayerSettings.GetApplicationIdentifier(NamedBuildTarget.iOS);
+            bool isRelease = (report.summary.options & BuildOptions.Development) == 0;
+
+            ESSValidationReport validation = ESSNotificationValidator.ValidateIosProjectSetup(
+                settings,
+                projectRoot,
+                iosBundleId,
+                isRelease);
+
+            if (validation.HasErrors)
+            {
+                string summary = string.Join("\n - ", validation.Issues
+                    .Where(i => i.Severity == ESSValidationSeverity.Error)
+                    .Select(i => $"[{i.Code}] {i.Message}"));
+
+                throw new BuildFailedException(
+                    "ESS.MultiGameNotifications iOS pre-build validation failed:\n - " + summary);
             }
         }
     }

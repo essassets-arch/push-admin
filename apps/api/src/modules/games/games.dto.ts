@@ -93,3 +93,28 @@ export class UpdateGameDto {
   @Matches(/^[a-z][a-z0-9+.-]{1,40}$/)
   deepLinkScheme?: string;
 }
+
+export class LinkGameFirebaseAppDto {
+  @IsEnum(AppPlatform)
+  platform!: AppPlatform;
+
+  @IsString()
+  @MinLength(10)
+  @MaxLength(128)
+  firebaseAppId!: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^[a-zA-Z][a-zA-Z0-9_-]*(\.[a-zA-Z][a-zA-Z0-9_-]*)+$/)
+  @MaxLength(180)
+  packageName?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  appleTeamId?: string;
+
+  @IsOptional()
+  @IsUUID()
+  firebaseProjectId?: string;
+}

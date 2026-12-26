@@ -123,7 +123,8 @@ namespace ESS.MultiGameNotifications.Core
             string locale,
             string timezone,
             ESSNotificationPermissionState permissionState,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            RuntimePlatform? platformOverride = null)
         {
             if (!_settings.EnableBackendRegistration)
             {
@@ -135,12 +136,25 @@ namespace ESS.MultiGameNotifications.Core
                 return ESSNotificationResult.Fail("INVALID_PROVIDER_REGISTRATION", "Missing valid FID or FCM token.");
             }
 
-            if (!string.Equals(runtimePackageName, _settings.ExpectedPackageName, StringComparison.Ordinal))
+            RuntimePlatform targetPlatform = platformOverride ?? Application.platform;
+            string expectedPackage = _settings.GetExpectedPackageIdForPlatform(targetPlatform);
+            string expectedAppId = _settings.GetExpectedFirebaseAppIdForPlatform(targetPlatform);
+            string wirePlatform = ESSNotificationSettings.GetWirePlatformName(targetPlatform);
+
+            if (!string.Equals(runtimePackageName, expectedPackage, StringComparison.Ordinal))
             {
-                string msg = $"Package mismatch blocked registration: runtime='{runtimePackageName}' expected='{_settings.ExpectedPackageName}'.";
+                string msg = $"Package mismatch blocked registration: runtime='{runtimePackageName}' expected='{expectedPackage}'.";
                 LastError = msg;
                 ESSNotificationLogger.Error(msg);
                 return ESSNotificationResult.Fail("PACKAGE_MISMATCH", msg);
+            }
+
+            if (string.IsNullOrWhiteSpace(expectedAppId))
+            {
+                string msg = $"Firebase App ID for {wirePlatform} is not configured in ESSNotificationSettings.";
+                LastError = msg;
+                ESSNotificationLogger.Error(msg);
+                return ESSNotificationResult.Fail("FIREBASE_APP_ID_MISSING", msg);
             }
 
             CurrentRegistration = providerRegistration;
@@ -150,10 +164,10 @@ namespace ESS.MultiGameNotifications.Core
                 installationUuid = InstallationUuid,
                 packageName = runtimePackageName,
                 firebaseProjectId = _settings.ExpectedFirebaseProjectId,
-                firebaseAppId = _settings.ExpectedFirebaseAppId,
+                firebaseAppId = expectedAppId,
                 installationId = providerRegistration.Identifier,
                 registrationType = ESSInstallationRegistration.RegistrationTypeToWireValue(providerRegistration.RegistrationType),
-                platform = "ANDROID",
+                platform = wirePlatform,
                 appVersion = string.IsNullOrWhiteSpace(appVersion) ? "1.0.0" : appVersion,
                 osVersion = osVersion ?? string.Empty,
                 deviceModel = deviceModel ?? string.Empty,

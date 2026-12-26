@@ -168,10 +168,11 @@ export class GameHmacGuard implements CanActivate {
       id: primaryGame.id,
       slug: primaryGame.slug,
       name: primaryGame.name,
-      packageId: primaryGame.packageId,
+      packageId: fbApp.packageName || primaryGame.packageId,
       firebaseAndroidAppId: fbApp.id,
       firebaseAppId: fbApp.firebaseAppId,
       firebaseProjectId: fbApp.firebaseProject.projectId,
+      appPlatform: fbApp.platform,
       keyId: `appcheck:${fbApp.firebaseAppId}`,
       attestationStatus: 'APP_CHECK_VERIFIED',
     };
@@ -237,10 +238,11 @@ export class GameHmacGuard implements CanActivate {
       id: installation.game.id,
       slug: installation.game.slug,
       name: installation.game.name,
-      packageId: installation.game.packageId,
+      packageId: installation.firebaseAndroidApp.packageName || installation.game.packageId,
       firebaseAndroidAppId: installation.firebaseAndroidAppId,
       firebaseAppId: installation.firebaseAndroidApp.firebaseAppId,
       firebaseProjectId: installation.firebaseAndroidApp.firebaseProject.projectId,
+      appPlatform: installation.platform,
       keyId: `inst:${installation.id}`,
       attestationStatus: preservedAttestation,
       boundInstallationId: installation.id,
@@ -303,7 +305,12 @@ export class GameHmacGuard implements CanActivate {
       });
     }
 
-    const primaryLink = sdkKey.game.firebaseLinks[0];
+    const reqBody = (req.body ?? {}) as Record<string, unknown>;
+    const requestedPlatform = reqBody.platform === 'IOS' ? 'IOS' : 'ANDROID';
+    const primaryLink =
+      sdkKey.game.firebaseLinks.find(
+        (l) => l.firebaseAndroidApp.active && l.firebaseAndroidApp.platform === requestedPlatform,
+      ) ?? sdkKey.game.firebaseLinks.find((l) => l.firebaseAndroidApp.active);
     if (!primaryLink || !primaryLink.firebaseAndroidApp.active) {
       throw new ForbiddenException({
         code: 'GAME_FIREBASE_NOT_LINKED',
@@ -341,10 +348,11 @@ export class GameHmacGuard implements CanActivate {
       id: sdkKey.game.id,
       slug: sdkKey.game.slug,
       name: sdkKey.game.name,
-      packageId: sdkKey.game.packageId,
+      packageId: primaryLink.firebaseAndroidApp.packageName || sdkKey.game.packageId,
       firebaseAndroidAppId: primaryLink.firebaseAndroidAppId,
       firebaseAppId: primaryLink.firebaseAndroidApp.firebaseAppId,
       firebaseProjectId: primaryLink.firebaseAndroidApp.firebaseProject.projectId,
+      appPlatform: primaryLink.firebaseAndroidApp.platform,
       keyId: sdkKey.keyId,
       attestationStatus: 'HMAC_VERIFIED',
     };
@@ -397,7 +405,8 @@ export class GameHmacGuard implements CanActivate {
     });
 
     const game = fbApp?.gameLinks[0]?.game;
-    if (!fbApp || !fbApp.active || !game || game.deletedAt !== null || game.packageId !== pkg) {
+    const expectedPkg = fbApp?.packageName || game?.packageId;
+    if (!fbApp || !fbApp.active || !game || game.deletedAt !== null || expectedPkg !== pkg) {
       throw new ForbiddenException({
         code: 'GAME_IDENTITY_MISMATCH',
         message: 'Supplied packageName and firebaseAppId do not match an approved active game.',
@@ -408,10 +417,11 @@ export class GameHmacGuard implements CanActivate {
       id: game.id,
       slug: game.slug,
       name: game.name,
-      packageId: game.packageId,
+      packageId: expectedPkg,
       firebaseAndroidAppId: fbApp.id,
       firebaseAppId: fbApp.firebaseAppId,
       firebaseProjectId: fbApp.firebaseProject.projectId,
+      appPlatform: fbApp.platform,
       keyId: `dev:${fbApp.firebaseAppId}`,
       attestationStatus: 'DEV_BYPASS',
     };

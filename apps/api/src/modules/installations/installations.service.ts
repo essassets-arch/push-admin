@@ -190,6 +190,21 @@ export class InstallationsService {
       });
     }
 
+    const effectivePlatform: AppPlatform =
+      dto.platform ??
+      (game.appPlatform === 'IOS' ? AppPlatform.IOS : AppPlatform.ANDROID);
+
+    if (
+      game.appPlatform &&
+      dto.platform &&
+      dto.platform !== game.appPlatform
+    ) {
+      throw new ForbiddenException({
+        code: 'PLATFORM_APP_MISMATCH',
+        message: `Declared platform '${dto.platform}' does not match the attested ${game.appPlatform} Firebase app.`,
+      });
+    }
+
     const { identifierType, rawIdentifier } = this.resolveValidatedIdentifier(dto);
     const encryptedFields = this.buildEncryptedIdentifierFields(identifierType, rawIdentifier);
     const permission = dto.notificationPermission ?? dto.permissionStatus;
@@ -208,6 +223,7 @@ export class InstallationsService {
         },
         update: {
           firebaseAndroidAppId: game.firebaseAndroidAppId,
+          platform: effectivePlatform,
           appVersion: dto.appVersion.trim(),
           sdkVersion,
           osVersion: dto.osVersion?.trim().slice(0, 32) || undefined,
@@ -233,7 +249,7 @@ export class InstallationsService {
           gameId: game.id,
           firebaseAndroidAppId: game.firebaseAndroidAppId,
           installationUuid: dto.installationUuid.trim(),
-          platform: dto.platform ?? AppPlatform.ANDROID,
+          platform: effectivePlatform,
           appVersion: dto.appVersion.trim(),
           sdkVersion,
           osVersion: dto.osVersion?.trim().slice(0, 32) || null,
@@ -560,6 +576,7 @@ export class InstallationsService {
     limit?: number;
     search?: string;
     gameId?: string;
+    platform?: AppPlatform;
     appVersion?: string;
     status?: InstallationStatus;
     tokenStatus?: TokenStatus;
@@ -574,6 +591,7 @@ export class InstallationsService {
     const where: Prisma.DeviceInstallationWhereInput = { deletedAt: null };
 
     if (params.gameId) where.gameId = params.gameId;
+    if (params.platform) where.platform = params.platform;
     if (params.appVersion) where.appVersion = params.appVersion;
     if (params.status) where.status = params.status;
     if (params.tokenStatus) where.tokenStatus = params.tokenStatus;

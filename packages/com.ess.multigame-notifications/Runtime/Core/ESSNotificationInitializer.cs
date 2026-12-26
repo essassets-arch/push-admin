@@ -24,6 +24,7 @@ namespace ESS.MultiGameNotifications.Core
         private readonly ESSInstallationRegistrar _registrar;
         private readonly IESSKeyValueStore _store;
         private readonly Func<bool> _isEditorRuntime;
+        private readonly Func<RuntimePlatform> _getRuntimePlatform;
 
         public bool IsInitialized { get; private set; }
         public string RuntimePackageName { get; private set; }
@@ -34,13 +35,15 @@ namespace ESS.MultiGameNotifications.Core
             IESSPushProvider provider,
             ESSInstallationRegistrar registrar,
             IESSKeyValueStore store = null,
-            Func<bool> isEditorRuntime = null)
+            Func<bool> isEditorRuntime = null,
+            Func<RuntimePlatform> getRuntimePlatform = null)
         {
             _settings = settings ?? throw new ArgumentNullException(nameof(settings));
             _provider = provider ?? throw new ArgumentNullException(nameof(provider));
             _registrar = registrar ?? throw new ArgumentNullException(nameof(registrar));
             _store = store ?? new UnityPlayerPrefsStore();
             _isEditorRuntime = isEditorRuntime ?? (() => Application.isEditor);
+            _getRuntimePlatform = getRuntimePlatform ?? (() => Application.platform);
         }
 
         public async Task<ESSNotificationResult> InitializeAsync(
@@ -58,7 +61,8 @@ namespace ESS.MultiGameNotifications.Core
                 return ESSNotificationResult.Ok("DISABLED", "Notifications disabled in ESSNotificationSettings.");
             }
 
-            if (!_settings.ValidateBasicFields(out string cfgErr))
+            RuntimePlatform runtimePlatform = _getRuntimePlatform();
+            if (!_settings.ValidateBasicFieldsForPlatform(runtimePlatform, out string cfgErr))
             {
                 ESSNotificationLogger.Error($"Invalid ESSNotificationSettings: {cfgErr}");
                 return ESSNotificationResult.Fail("INVALID_SETTINGS", cfgErr);
@@ -68,16 +72,18 @@ namespace ESS.MultiGameNotifications.Core
                 ? runtimePackageOverride.Trim()
                 : Application.identifier;
 
-            // Strict runtime package verification (prevents cross-game registration!)
+            string expectedPkg = _settings.GetExpectedPackageIdForPlatform(runtimePlatform);
+
+            // Strict runtime package / bundle ID verification (prevents cross-game registration!)
             PackageIdentityMatched = string.Equals(
                 RuntimePackageName,
-                _settings.ExpectedPackageName,
+                expectedPkg,
                 StringComparison.Ordinal);
 
             if (!PackageIdentityMatched && !_isEditorRuntime())
             {
                 string mismatchMsg =
-                    $"Runtime package '{RuntimePackageName}' does not match ExpectedPackageName '{_settings.ExpectedPackageName}'. Initialization halted.";
+                    $"Runtime package '{RuntimePackageName}' does not match expected package '{expectedPkg}'. Initialization halted.";
                 ESSNotificationLogger.Error(mismatchMsg);
                 return ESSNotificationResult.Fail("PACKAGE_MISMATCH", mismatchMsg);
             }

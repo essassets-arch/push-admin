@@ -16,6 +16,7 @@ import {
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import {
+  AppPlatform,
   CampaignPriority,
   CampaignTargetMode,
   NotificationType,
@@ -23,6 +24,10 @@ import {
 } from '@prisma/client';
 
 export class SegmentFilterDto {
+  @IsOptional()
+  @IsEnum(AppPlatform)
+  platform?: AppPlatform;
+
   @IsOptional()
   @IsString()
   @MaxLength(32)

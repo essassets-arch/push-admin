@@ -12,6 +12,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import {
+  AppPlatform,
   AttestationStatus,
   InstallationStatus,
   PermissionStatus,
@@ -122,6 +123,7 @@ export class InstallationsController {
     @Query('limit') limit?: string,
     @Query('search') search?: string,
     @Query('gameId') gameId?: string,
+    @Query('platform') platform?: AppPlatform,
     @Query('appVersion') appVersion?: string,
     @Query('status') status?: InstallationStatus,
     @Query('tokenStatus') tokenStatus?: TokenStatus,
@@ -136,6 +138,7 @@ export class InstallationsController {
       limit: limit ? Number(limit) : 25,
       search,
       gameId,
+      platform,
       appVersion,
       status,
       tokenStatus,

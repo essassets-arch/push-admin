@@ -7,7 +7,7 @@ import {
   RequirePermissions,
 } from '../../common/decorators/auth.decorators';
 import { getTrustedClientIp } from '../../common/rate-limit/rate-limit.service';
-import { CreateGameDto, UpdateGameDto } from './games.dto';
+import { CreateGameDto, LinkGameFirebaseAppDto, UpdateGameDto } from './games.dto';
 import { GamesService } from './games.service';
 
 @Controller('games')
@@ -73,6 +73,21 @@ export class GamesController {
   @RequirePermissions('games:read')
   getStatistics(@Param('id', new ParseUUIDPipe()) id: string) {
     return this.gamesService.getStatistics(id);
+  }
+
+  @Post(':id/firebase-apps')
+  @RequirePermissions('games:write')
+  linkFirebaseApp(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: LinkGameFirebaseAppDto,
+    @CurrentAdmin() admin: AuthenticatedAdmin,
+    @Req() req: Request & { requestId?: string },
+  ) {
+    return this.gamesService.linkFirebaseApp(id, dto, admin, {
+      ip: getTrustedClientIp(req),
+      ua: String(req.headers['user-agent'] || ''),
+      requestId: req.requestId,
+    });
   }
 
   @Post(':id/sdk-keys/rotate')

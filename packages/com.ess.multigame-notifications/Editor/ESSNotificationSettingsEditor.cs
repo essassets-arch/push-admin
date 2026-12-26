@@ -23,7 +23,7 @@ namespace ESS.MultiGameNotifications.Editor
             DrawDefaultInspector();
             EditorGUILayout.Space(10);
 
-            if (GUILayout.Button("Validate Setup & google-services.json", GUILayout.Height(30)))
+            if (GUILayout.Button("Validate Android Setup & google-services.json", GUILayout.Height(28)))
             {
                 var settings = (ESSNotificationSettings)target;
                 string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
@@ -32,6 +32,20 @@ namespace ESS.MultiGameNotifications.Editor
                     settings,
                     projectRoot,
                     androidPkg,
+                    !EditorUserBuildSettings.development);
+            }
+
+            EditorGUILayout.Space(4);
+
+            if (GUILayout.Button("Validate iOS Setup & GoogleService-Info.plist", GUILayout.Height(28)))
+            {
+                var settings = (ESSNotificationSettings)target;
+                string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+                string iosBundle = PlayerSettings.GetApplicationIdentifier(NamedBuildTarget.iOS);
+                _lastReport = ESSNotificationValidator.ValidateIosProjectSetup(
+                    settings,
+                    projectRoot,
+                    iosBundle,
                     !EditorUserBuildSettings.development);
             }
 

@@ -61,6 +61,7 @@ function DevicesContent() {
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [gameId, setGameId] = useState(searchParams.get('gameId') || '');
+  const [platform, setPlatform] = useState(searchParams.get('platform') || '');
   const [appVersion, setAppVersion] = useState('');
   const [status, setStatus] = useState(searchParams.get('status') || '');
   const [tokenStatus, setTokenStatus] = useState('');
@@ -105,6 +106,7 @@ function DevicesContent() {
       const qs = new URLSearchParams({ page: String(page), limit: '25' });
       if (debouncedSearch.trim()) qs.set('search', debouncedSearch.trim());
       if (gameId) qs.set('gameId', gameId);
+      if (platform) qs.set('platform', platform);
       if (appVersion.trim()) qs.set('appVersion', appVersion.trim());
       if (status) qs.set('status', status);
       if (tokenStatus) qs.set('tokenStatus', tokenStatus);
@@ -121,7 +123,7 @@ function DevicesContent() {
     } finally {
       setLoading(false);
     }
-  }, [page, debouncedSearch, gameId, appVersion, status, tokenStatus, onlyStale, onlyDuplicates]);
+  }, [page, debouncedSearch, gameId, platform, appVersion, status, tokenStatus, onlyStale, onlyDuplicates]);
 
   useEffect(() => {
     void loadDevices();
@@ -236,6 +238,20 @@ function DevicesContent() {
 
         <div className="flex flex-wrap items-center gap-2 border-t border-[#E4E8F0] pt-3">
           <select
+            aria-label="Filter by platform"
+            value={platform}
+            onChange={(e) => {
+              setPlatform(e.target.value);
+              setPage(1);
+            }}
+            className="h-8 rounded-lg border border-[#CBD5E1] bg-white px-2.5 text-xs"
+          >
+            <option value="">All Platforms</option>
+            <option value="ANDROID">Android</option>
+            <option value="IOS">iOS</option>
+          </select>
+
+          <select
             aria-label="Filter by token status"
             value={tokenStatus}
             onChange={(e) => {
@@ -321,10 +337,19 @@ function DevicesContent() {
                       </p>
                     </td>
                     <td className="px-4 py-3.5">
-                      <p className="text-xs font-medium text-[#0F172A]">
-                        {d.platform} · v{d.appVersion}
-                      </p>
-                      <p className="text-xs text-[#64748B]">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                            d.platform === 'IOS'
+                              ? 'bg-[#0F172A] text-white'
+                              : 'bg-[#DCFCE7] text-[#166534]'
+                          }`}
+                        >
+                          {d.platform === 'IOS' ? 'iOS' : 'Android'}
+                        </span>
+                        <span className="text-xs font-medium text-[#0F172A]">v{d.appVersion}</span>
+                      </div>
+                      <p className="mt-0.5 text-xs text-[#64748B]">
                         {d.deviceModel || 'Unknown model'}
                         {d.sdkVersion ? ` · Pkg ${d.sdkVersion}` : ''}
                       </p>

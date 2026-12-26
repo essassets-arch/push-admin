@@ -5,7 +5,7 @@ import { CryptoService } from '../../common/crypto/crypto.service';
 import { AuthenticatedAdmin } from '../../common/decorators/auth.decorators';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
-import { CreateGameDto, UpdateGameDto } from './games.dto';
+import { CreateGameDto, LinkGameFirebaseAppDto, UpdateGameDto } from './games.dto';
 
 const ALLOWED_GAME_SORTS: Record<string, Prisma.GameOrderByWithRelationInput> = {
   name_asc: { name: 'asc' },
@@ -89,20 +89,37 @@ export class GamesService {
     const activeByGame = new Map(activeTokenCounts.map((r) => [r.gameId, r._count._all]));
 
     const items = games.map((g) => {
-      const link = g.firebaseLinks[0];
+      const androidLink =
+        g.firebaseLinks.find((l) => l.firebaseAndroidApp.platform === AppPlatform.ANDROID) ??
+        g.firebaseLinks[0];
+      const iosLink = g.firebaseLinks.find(
+        (l) => l.firebaseAndroidApp.platform === AppPlatform.IOS && l.firebaseAndroidApp.active,
+      );
+      const platforms = Array.from(
+        new Set(
+          g.firebaseLinks
+            .filter((l) => l.firebaseAndroidApp.active)
+            .map((l) => l.firebaseAndroidApp.platform),
+        ),
+      );
       return {
         id: g.id,
         slug: g.slug,
         name: g.name,
         packageId: g.packageId,
         platform: g.platform,
+        platforms: platforms.length > 0 ? platforms : [g.platform],
         currentVersion: g.currentVersion,
         status: g.status,
         targetingEnabled: g.targetingEnabled,
         defaultChannelId: g.defaultChannelId,
         deepLinkScheme: g.deepLinkScheme,
-        firebaseProjectId: link?.firebaseAndroidApp.firebaseProject.projectId ?? null,
-        firebaseAppId: link?.firebaseAndroidApp.firebaseAppId ?? null,
+        firebaseProjectId:
+          androidLink?.firebaseAndroidApp.firebaseProject.projectId ??
+          iosLink?.firebaseAndroidApp.firebaseProject.projectId ??
+          null,
+        firebaseAppId: androidLink?.firebaseAndroidApp.firebaseAppId ?? null,
+        iosFirebaseAppId: iosLink?.firebaseAndroidApp.firebaseAppId ?? null,
         registeredInstallations: totalByGame.get(g.id) ?? 0,
         activeTokens: activeByGame.get(g.id) ?? 0,
         lastActivityAt: g.lastActivityAt,
@@ -169,19 +186,21 @@ export class GamesService {
       });
 
       if (dto.firebaseAppId && targetProject) {
+        const linkPlatform = dto.platform ?? AppPlatform.ANDROID;
         const fbApp = await tx.firebaseAndroidApp.upsert({
           where: { firebaseAppId: dto.firebaseAppId.trim() },
-          update: { packageName: game.packageId, displayName: game.name, active: true },
+          update: { packageName: game.packageId, displayName: game.name, platform: linkPlatform, active: true },
           create: {
             firebaseProjectId: targetProject.id,
             firebaseAppId: dto.firebaseAppId.trim(),
             packageName: game.packageId,
+            platform: linkPlatform,
             displayName: game.name,
             active: true,
           },
         });
         await tx.gameFirebaseApp.create({
-          data: { gameId: game.id, firebaseAndroidAppId: fbApp.id, isPrimary: true },
+          data: { gameId: game.id, firebaseAndroidAppId: fbApp.id, platform: linkPlatform, isPrimary: true },
         });
       }
 
@@ -253,6 +272,137 @@ export class GamesService {
     });
 
     return { game: updated };
+  }
+
+  async linkFirebaseApp(
+    gameId: string,
+    dto: LinkGameFirebaseAppDto,
+    admin: AuthenticatedAdmin,
+    meta: { ip?: string; ua?: string; requestId?: string },
+  ) {
+    const game = await this.prisma.game.findFirst({
+      where: { id: gameId, deletedAt: null },
+      include: {
+        firebaseLinks: { include: { firebaseAndroidApp: true } },
+      },
+    });
+    if (!game) {
+      throw new NotFoundException({ code: 'GAME_NOT_FOUND', message: 'Game not found.' });
+    }
+
+    const fbAppId = dto.firebaseAppId.trim();
+    if (dto.platform === AppPlatform.IOS && !fbAppId.includes(':ios:')) {
+      throw new BadRequestException({
+        code: 'INVALID_IOS_FIREBASE_APP_ID',
+        message: 'iOS Firebase App ID must use the format 1:<projectNumber>:ios:<appHash>.',
+      });
+    }
+    if (dto.platform === AppPlatform.ANDROID && !fbAppId.includes(':android:')) {
+      throw new BadRequestException({
+        code: 'INVALID_ANDROID_FIREBASE_APP_ID',
+        message: 'Android Firebase App ID must use the format 1:<projectNumber>:android:<appHash>.',
+      });
+    }
+
+    const project = dto.firebaseProjectId
+      ? await this.prisma.firebaseProject.findUnique({ where: { id: dto.firebaseProjectId } })
+      : await this.prisma.firebaseProject.findFirst({ where: { isDefault: true, active: true } });
+
+    if (!project) {
+      throw new BadRequestException({
+        code: 'FIREBASE_PROJECT_MISSING',
+        message: 'No active central Firebase project found.',
+      });
+    }
+
+    const bundleOrPkg = dto.packageName?.trim() || game.packageId;
+    const teamId = dto.appleTeamId?.trim() || null;
+
+    const linked = await this.prisma.$transaction(async (tx) => {
+      // Prevent hijacking a Firebase App ID already linked to a different game
+      const existingByAppId = await tx.firebaseAndroidApp.findUnique({
+        where: { firebaseAppId: fbAppId },
+        include: { gameLinks: true },
+      });
+      if (
+        existingByAppId &&
+        existingByAppId.gameLinks.some((l) => l.gameId !== gameId)
+      ) {
+        throw new BadRequestException({
+          code: 'FIREBASE_APP_ALREADY_LINKED',
+          message: 'This Firebase App ID is already linked to another game.',
+        });
+      }
+
+      const fbApp = await tx.firebaseAndroidApp.upsert({
+        where: { firebaseAppId: fbAppId },
+        update: {
+          packageName: bundleOrPkg,
+          platform: dto.platform,
+          appleTeamId: teamId,
+          displayName: `${game.name}${dto.platform === AppPlatform.IOS ? ' (iOS)' : ''}`,
+          active: true,
+        },
+        create: {
+          firebaseProjectId: project.id,
+          firebaseAppId: fbAppId,
+          packageName: bundleOrPkg,
+          platform: dto.platform,
+          appleTeamId: teamId,
+          displayName: `${game.name}${dto.platform === AppPlatform.IOS ? ' (iOS)' : ''}`,
+          active: true,
+        },
+      });
+
+      // Demote any older link for the SAME platform on this game so each platform has 1 primary link
+      const samePlatformLinkIds = game.firebaseLinks
+        .filter((l) => l.firebaseAndroidApp.platform === dto.platform && l.firebaseAndroidAppId !== fbApp.id)
+        .map((l) => l.id);
+      if (samePlatformLinkIds.length > 0) {
+        await tx.gameFirebaseApp.updateMany({
+          where: { id: { in: samePlatformLinkIds } },
+          data: { isPrimary: false },
+        });
+      }
+
+      await tx.gameFirebaseApp.upsert({
+        where: {
+          gameId_firebaseAndroidAppId: {
+            gameId,
+            firebaseAndroidAppId: fbApp.id,
+          },
+        },
+        update: { platform: dto.platform, isPrimary: true, verifiedAt: new Date() },
+        create: {
+          gameId,
+          firebaseAndroidAppId: fbApp.id,
+          platform: dto.platform,
+          isPrimary: true,
+        },
+      });
+
+      return fbApp;
+    });
+
+    await this.auditService.log({
+      actorAdminId: admin.id,
+      actorEmail: admin.email,
+      actorRole: admin.role,
+      action: dto.platform === AppPlatform.IOS ? 'GAME_IOS_FIREBASE_LINKED' : 'GAME_ANDROID_FIREBASE_LINKED',
+      resourceType: 'game',
+      resourceId: gameId,
+      afterJson: {
+        platform: linked.platform,
+        firebaseAppId: linked.firebaseAppId,
+        packageName: linked.packageName,
+        appleTeamId: linked.appleTeamId,
+      },
+      ip: meta.ip,
+      userAgent: meta.ua,
+      requestId: meta.requestId,
+    });
+
+    return this.getById(gameId);
   }
 
   async rotateSdkKey(id: string, admin: AuthenticatedAdmin, meta: { ip?: string; ua?: string; requestId?: string }) {

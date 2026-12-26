@@ -34,6 +34,7 @@ namespace ESS.MultiGameNotifications.Core
         private ESSFirebaseService _firebaseService;
         private IESSPushProvider _provider;
         private ESSAndroidAppCheckAttestationProvider _nativeAppCheckProvider;
+        private ESSiOSAppCheckAttestationProvider _nativeIosAppCheckProvider;
         private string _activeAttestationName = "None";
         private ESSNotificationApiClient _apiClient;
         private ESSInstallationRegistrar _registrar;
@@ -179,8 +180,22 @@ namespace ESS.MultiGameNotifications.Core
 
             IESSAttestationProvider effectiveAttestation = attestationProvider;
             _nativeAppCheckProvider = null;
+            _nativeIosAppCheckProvider = null;
 
-            if (effectiveAttestation == null && settings.EnablePlayIntegrityAppCheck)
+            bool isIosRuntime = Application.platform == RuntimePlatform.IPhonePlayer && !Application.isEditor;
+
+            if (effectiveAttestation == null && isIosRuntime && settings.EnableAppleAppCheck)
+            {
+                // Register Apple App Check factory BEFORE FIRApp.configure runs in _provider.InitializeAsync
+                _nativeIosAppCheckProvider = new ESSiOSAppCheckAttestationProvider(
+                    allowDebugInDebugBuild: settings.AllowDebugAppCheckInDevBuilds);
+                bool iosAppCheckReady = _nativeIosAppCheckProvider.EnsureInitialized();
+                effectiveAttestation = _nativeIosAppCheckProvider;
+                _activeAttestationName = iosAppCheckReady
+                    ? _nativeIosAppCheckProvider.ActiveProviderName
+                    : "AppAttestPending";
+            }
+            else if (effectiveAttestation == null && !isIosRuntime && settings.EnablePlayIntegrityAppCheck)
             {
                 _nativeAppCheckProvider = new ESSAndroidAppCheckAttestationProvider(
                     allowDebugInDebuggableBuild: settings.AllowDebugAppCheckInDevBuilds);
@@ -193,13 +208,27 @@ namespace ESS.MultiGameNotifications.Core
             else if (effectiveAttestation != null)
             {
                 _nativeAppCheckProvider = effectiveAttestation as ESSAndroidAppCheckAttestationProvider;
+                _nativeIosAppCheckProvider = effectiveAttestation as ESSiOSAppCheckAttestationProvider;
                 _activeAttestationName = effectiveAttestation.GetType().Name;
                 if (_nativeAppCheckProvider != null)
                 {
                     _nativeAppCheckProvider.EnsureInitialized();
                     _activeAttestationName = _nativeAppCheckProvider.ActiveProviderName;
                 }
-                else if (settings.EnablePlayIntegrityAppCheck)
+                else if (_nativeIosAppCheckProvider != null)
+                {
+                    _nativeIosAppCheckProvider.EnsureInitialized();
+                    _activeAttestationName = _nativeIosAppCheckProvider.ActiveProviderName;
+                }
+                else if (isIosRuntime && settings.EnableAppleAppCheck)
+                {
+                    var iosProbe = new ESSiOSAppCheckAttestationProvider(settings.AllowDebugAppCheckInDevBuilds);
+                    if (iosProbe.EnsureInitialized())
+                    {
+                        _activeAttestationName = $"{_activeAttestationName} (AppCheck:{iosProbe.ActiveProviderName})";
+                    }
+                }
+                else if (!isIosRuntime && settings.EnablePlayIntegrityAppCheck)
                 {
                     // Initialize native App Check factory cleanly in background for startup readiness diagnostics
                     // without overriding an explicitly supplied development attestation provider.
@@ -241,7 +270,9 @@ namespace ESS.MultiGameNotifications.Core
 
             string runtimePkg = _firebaseService.NativeAndroidProvider != null
                 ? _firebaseService.NativeAndroidProvider.GetRuntimeAndroidPackageName()
-                : Application.identifier;
+                : (_firebaseService.NativeIosProvider != null
+                    ? _firebaseService.NativeIosProvider.GetRuntimeIosBundleId()
+                    : Application.identifier);
 
             _lastObservedPermission = GetPermissionState();
             return await _initializer.InitializeAsync(gameObject.name, runtimePkg, _cts.Token);
@@ -308,7 +339,7 @@ namespace ESS.MultiGameNotifications.Core
                 ActiveProviderName = _provider?.ProviderName ?? "None",
                 AppCheckProviderName = _activeAttestationName ?? "None",
                 RuntimePackageName = _initializer?.RuntimePackageName ?? Application.identifier,
-                ExpectedPackageName = settings?.ExpectedPackageName ?? string.Empty,
+                ExpectedPackageName = settings?.GetExpectedPackageIdForPlatform(Application.platform) ?? string.Empty,
                 PackageIdentityMatched = _initializer != null && _initializer.PackageIdentityMatched,
                 RegistrationType = _registrar?.CurrentRegistration?.RegistrationType ?? ESSRegistrationType.Unknown,
                 MaskedIdentifier = ESSNotificationLogger.MaskIdentifier(_registrar?.CurrentRegistration?.Identifier),
@@ -320,31 +351,48 @@ namespace ESS.MultiGameNotifications.Core
             };
         }
 
-        // === Native Android UnitySendMessage Entrypoints (Invoked by ESSAndroidNotificationBridge.java) ===
+        // === Native Android & iOS UnitySendMessage Entrypoints ===
 
         public void OnNativeRegistrationReceived(string jsonPayload)
         {
-            _mainThreadQueue.Enqueue(() => _firebaseService?.NativeAndroidProvider?.HandleNativeRegistrationCallback(jsonPayload));
+            _mainThreadQueue.Enqueue(() =>
+            {
+                _firebaseService?.NativeAndroidProvider?.HandleNativeRegistrationCallback(jsonPayload);
+                _firebaseService?.NativeIosProvider?.HandleNativeRegistrationCallback(jsonPayload);
+            });
         }
 
         public void OnNativeRegistrationRevoked(string reason)
         {
-            _mainThreadQueue.Enqueue(() => _firebaseService?.NativeAndroidProvider?.HandleNativeUnregistrationCallback(reason));
+            _mainThreadQueue.Enqueue(() =>
+            {
+                _firebaseService?.NativeAndroidProvider?.HandleNativeUnregistrationCallback(reason);
+                _firebaseService?.NativeIosProvider?.HandleNativeUnregistrationCallback(reason);
+            });
         }
 
         public void OnNativePermissionChanged(string permissionState)
         {
-            _mainThreadQueue.Enqueue(() => _firebaseService?.NativeAndroidProvider?.HandleNativePermissionCallback(permissionState));
+            _mainThreadQueue.Enqueue(() =>
+            {
+                _firebaseService?.NativeAndroidProvider?.HandleNativePermissionCallback(permissionState);
+                _firebaseService?.NativeIosProvider?.HandleNativePermissionCallback(permissionState);
+            });
         }
 
         public void OnNativeMessageReceived(string jsonPayload)
         {
-            _mainThreadQueue.Enqueue(() => _firebaseService?.NativeAndroidProvider?.HandleNativeMessageCallback(jsonPayload));
+            _mainThreadQueue.Enqueue(() =>
+            {
+                _firebaseService?.NativeAndroidProvider?.HandleNativeMessageCallback(jsonPayload);
+                _firebaseService?.NativeIosProvider?.HandleNativeMessageCallback(jsonPayload);
+            });
         }
 
         public void OnNativeAppCheckTokenResult(string jsonPayload)
         {
             _nativeAppCheckProvider?.HandleNativeAppCheckResult(jsonPayload);
+            _nativeIosAppCheckProvider?.HandleNativeAppCheckResult(jsonPayload);
         }
 
         // === Internal Event Handlers ===

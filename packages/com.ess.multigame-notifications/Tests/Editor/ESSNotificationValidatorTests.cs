@@ -275,6 +275,75 @@ namespace ESS.MultiGameNotifications.Tests.Editor
             Assert.AreEqual("<empty>", ESSNotificationLogger.MaskIdentifier(""));
         }
 
+        [Test]
+        public void ValidateGoogleServiceInfoPlist_ValidAndMismatchCases()
+        {
+            const string validPlist = @"<?xml version=""1.0"" encoding=""UTF-8""?>
+<!DOCTYPE plist PUBLIC ""-//Apple//DTD PLIST 1.0//EN"" ""http://www.apple.com/DTDs/PropertyList-1.0.dtd"">
+<plist version=""1.0"">
+<dict>
+  <key>CLIENT_ID</key>
+  <string>403886749307-test.apps.googleusercontent.com</string>
+  <key>GCM_SENDER_ID</key>
+  <string>403886749307</string>
+  <key>PLIST_VERSION</key>
+  <string>1</string>
+  <key>BUNDLE_ID</key>
+  <string>com.emperorsmartsolutions.block_grid_zen_offline</string>
+  <key>PROJECT_ID</key>
+  <string>ess-multigame-notifications</string>
+  <key>GOOGLE_APP_ID</key>
+  <string>1:403886749307:ios:aabbccddeeff0011223344</string>
+</dict>
+</plist>";
+
+            ESSValidationReport ok = ESSNotificationValidator.ValidateGoogleServiceInfoPlist(
+                validPlist,
+                "com.emperorsmartsolutions.block_grid_zen_offline",
+                "ess-multigame-notifications",
+                "1:403886749307:ios:aabbccddeeff0011223344");
+            Assert.IsTrue(ok.IsValid);
+            Assert.AreEqual("com.emperorsmartsolutions.block_grid_zen_offline", ok.DetectedPackageName);
+            Assert.AreEqual("1:403886749307:ios:aabbccddeeff0011223344", ok.DetectedFirebaseAppId);
+
+            ESSValidationReport wrongBundle = ESSNotificationValidator.ValidateGoogleServiceInfoPlist(
+                validPlist,
+                "com.emperorsmartsolutions.nonogramduelstudio",
+                "ess-multigame-notifications",
+                "1:403886749307:ios:aabbccddeeff0011223344");
+            Assert.IsFalse(wrongBundle.IsValid);
+            Assert.IsTrue(wrongBundle.Issues.Any(i => i.Code == "PLIST_BUNDLE_MISMATCH"));
+
+            ESSValidationReport wrongAppId = ESSNotificationValidator.ValidateGoogleServiceInfoPlist(
+                validPlist,
+                "com.emperorsmartsolutions.block_grid_zen_offline",
+                "ess-multigame-notifications",
+                "1:403886749307:ios:9999999999999999999999");
+            Assert.IsFalse(wrongAppId.IsValid);
+            Assert.IsTrue(wrongAppId.Issues.Any(i => i.Code == "PLIST_APP_ID_MISMATCH"));
+        }
+
+        [Test]
+        public void ScanDirectoryForForbiddenSecrets_DetectsLeakedAppleP8Key()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "ess_notif_p8_test_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                File.WriteAllText(Path.Combine(tempDir, "AuthKey_ABC1234567.p8"), "-----BEGIN PRIVATE KEY-----\nTEST");
+                ESSValidationReport report = ESSNotificationValidator.ScanDirectoryForForbiddenSecrets(tempDir);
+                Assert.IsFalse(report.IsValid);
+                Assert.IsTrue(report.Issues.Any(i => i.Code == "FORBIDDEN_APNS_P8_KEY"));
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                {
+                    Directory.Delete(tempDir, true);
+                }
+            }
+        }
+
         private static ESSNotificationSettings CreateSettings(string backendUrl, bool allowCleartextInDev)
         {
             ESSNotificationSettings s;

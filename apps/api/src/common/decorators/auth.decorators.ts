@@ -26,6 +26,7 @@ export interface AuthenticatedGameContext {
   firebaseAndroidAppId: string;
   firebaseAppId: string;
   firebaseProjectId: string;
+  appPlatform?: 'ANDROID' | 'IOS';
   keyId: string;
   attestationStatus:
     | 'APP_CHECK_VERIFIED'

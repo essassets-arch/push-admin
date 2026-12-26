@@ -48,6 +48,13 @@ export default function GameDetailPage() {
   } | null>(null);
   const [copied, setCopied] = useState(false);
 
+  // iOS Firebase App Link modal
+  const [iosModalOpen, setIosModalOpen] = useState(false);
+  const [iosAppIdInput, setIosAppIdInput] = useState('');
+  const [iosBundleIdInput, setIosBundleIdInput] = useState('');
+  const [iosTeamIdInput, setIosTeamIdInput] = useState('');
+  const [linkingIos, setLinkingIos] = useState(false);
+
   const loadDetail = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -98,7 +105,54 @@ export default function GameDetailPage() {
   }
 
   const { game, statistics: st } = detail;
-  const primaryFb = game.firebaseLinks.find((l) => l.isPrimary) ?? game.firebaseLinks[0];
+  const androidFb =
+    game.firebaseLinks.find(
+      (l) => l.isPrimary && (l.firebaseAndroidApp.platform ?? 'ANDROID') === 'ANDROID',
+    ) ??
+    game.firebaseLinks.find((l) => (l.firebaseAndroidApp.platform ?? 'ANDROID') === 'ANDROID');
+  const iosFb =
+    game.firebaseLinks.find(
+      (l) => l.isPrimary && l.firebaseAndroidApp.platform === 'IOS',
+    ) ?? game.firebaseLinks.find((l) => l.firebaseAndroidApp.platform === 'IOS');
+  const primaryFb = androidFb ?? iosFb ?? game.firebaseLinks[0];
+
+  const openIosLinkModal = () => {
+    setIosAppIdInput(iosFb?.firebaseAndroidApp.firebaseAppId || '');
+    setIosBundleIdInput(iosFb?.firebaseAndroidApp.packageName || game.packageId);
+    setIosTeamIdInput(iosFb?.firebaseAndroidApp.appleTeamId || '');
+    setIosModalOpen(true);
+  };
+
+  const handleLinkIosApp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLinkingIos(true);
+    try {
+      await apiFetch(`/games/${game.id}/firebase-apps`, {
+        method: 'POST',
+        body: {
+          platform: 'IOS',
+          firebaseAppId: iosAppIdInput.trim(),
+          packageName: iosBundleIdInput.trim() || game.packageId,
+          appleTeamId: iosTeamIdInput.trim() || undefined,
+        },
+      });
+      setIosModalOpen(false);
+      pushToast({
+        type: 'success',
+        title: 'iOS app linked',
+        message: `${game.name} now accepts iOS registrations and push campaigns.`,
+      });
+      await loadDetail();
+    } catch (err) {
+      pushToast({
+        type: 'error',
+        title: 'Could not link iOS app',
+        message: err instanceof ApiError ? err.message : 'Check the iOS App ID format.',
+      });
+    } finally {
+      setLinkingIos(false);
+    }
+  };
 
   return (
     <div>
@@ -231,9 +285,16 @@ export default function GameDetailPage() {
             </Card>
 
             <Card>
-              <h2 className="font-display text-base font-bold text-[#0F172A]">
-                Firebase Android Registration
-              </h2>
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-display text-base font-bold text-[#0F172A]">
+                  Firebase App Registrations (Android & iOS)
+                </h2>
+                {canWrite && (
+                  <Button variant="secondary" size="sm" onClick={openIosLinkModal}>
+                    {iosFb ? 'Update iOS App' : 'Link iOS App'}
+                  </Button>
+                )}
+              </div>
               {primaryFb ? (
                 <dl className="mt-4 divide-y divide-[#E4E8F0] text-sm">
                   <div className="flex justify-between py-2.5">
@@ -243,23 +304,39 @@ export default function GameDetailPage() {
                     </dd>
                   </div>
                   <div className="flex justify-between py-2.5">
-                    <dt className="text-[#64748B]">Project ID</dt>
+                    <dt className="text-[#64748B]">Project ID / Sender ID</dt>
                     <dd className="font-mono text-xs text-[#0F172A]">
-                      {primaryFb.firebaseAndroidApp.firebaseProject.projectId}
-                    </dd>
-                  </div>
-                  <div className="flex justify-between py-2.5">
-                    <dt className="text-[#64748B]">Project Number / Sender ID</dt>
-                    <dd className="font-mono text-xs text-[#0F172A]">
+                      {primaryFb.firebaseAndroidApp.firebaseProject.projectId} ·{' '}
                       {primaryFb.firebaseAndroidApp.firebaseProject.projectNumber}
                     </dd>
                   </div>
-                  <div className="flex justify-between py-2.5">
-                    <dt className="text-[#64748B]">Firebase Android App ID</dt>
-                    <dd className="font-mono text-xs text-[#0F172A]">
-                      {primaryFb.firebaseAndroidApp.firebaseAppId}
+                  <div className="flex justify-between gap-3 py-2.5">
+                    <dt className="shrink-0 text-[#64748B]">Android App ID</dt>
+                    <dd className="truncate font-mono text-xs text-[#0F172A]">
+                      {androidFb ? androidFb.firebaseAndroidApp.firebaseAppId : 'Not linked'}
                     </dd>
                   </div>
+                  <div className="flex justify-between gap-3 py-2.5">
+                    <dt className="shrink-0 text-[#64748B]">iOS App ID</dt>
+                    <dd className="truncate font-mono text-xs text-[#0F172A]">
+                      {iosFb ? (
+                        <span className="text-[#15803D]">{iosFb.firebaseAndroidApp.firebaseAppId}</span>
+                      ) : (
+                        <span className="text-[#B45309]">Not linked yet</span>
+                      )}
+                    </dd>
+                  </div>
+                  {iosFb && (
+                    <div className="flex justify-between gap-3 py-2.5">
+                      <dt className="shrink-0 text-[#64748B]">iOS Bundle ID</dt>
+                      <dd className="truncate font-mono text-xs text-[#0F172A]">
+                        {iosFb.firebaseAndroidApp.packageName}
+                        {iosFb.firebaseAndroidApp.appleTeamId
+                          ? ` · Team ${iosFb.firebaseAndroidApp.appleTeamId}`
+                          : ''}
+                      </dd>
+                    </div>
+                  )}
                   <div className="flex justify-between py-2.5">
                     <dt className="text-[#64748B]">Permission Granted Devices</dt>
                     <dd className="font-mono text-xs text-[#0F172A]">
@@ -275,7 +352,7 @@ export default function GameDetailPage() {
                 </dl>
               ) : (
                 <p className="mt-4 text-sm text-[#B45309]">
-                  This game is not linked to a Firebase Android application yet.
+                  This game is not linked to a Firebase application yet.
                 </p>
               )}
             </Card>
@@ -340,6 +417,63 @@ export default function GameDetailPage() {
         confirmLabel="Generate New Key"
         loading={rotating}
       />
+
+      <Modal
+        open={iosModalOpen}
+        onClose={() => setIosModalOpen(false)}
+        title={iosFb ? 'Update iOS Firebase App' : 'Link iOS Firebase App'}
+        description="Connect this game's iOS App ID from GoogleService-Info.plist so iPhones and iPads register and receive campaigns alongside Android."
+      >
+        <form onSubmit={(e) => void handleLinkIosApp(e)} className="space-y-4">
+          <div>
+            <label htmlFor="ios-app-id" className="mb-1 block text-xs font-semibold text-[#334155]">
+              Firebase iOS App ID *
+            </label>
+            <input
+              id="ios-app-id"
+              required
+              value={iosAppIdInput}
+              onChange={(e) => setIosAppIdInput(e.target.value)}
+              placeholder="1:403886749307:ios:xxxxxxxxxxxxxxxxxxxxxx"
+              className="h-9 w-full rounded-lg border border-[#CBD5E1] px-3 font-mono text-xs"
+            />
+          </div>
+          <div>
+            <label htmlFor="ios-bundle-id" className="mb-1 block text-xs font-semibold text-[#334155]">
+              Apple iOS Bundle ID *
+            </label>
+            <input
+              id="ios-bundle-id"
+              required
+              value={iosBundleIdInput}
+              onChange={(e) => setIosBundleIdInput(e.target.value)}
+              placeholder={game.packageId}
+              className="h-9 w-full rounded-lg border border-[#CBD5E1] px-3 font-mono text-xs"
+            />
+          </div>
+          <div>
+            <label htmlFor="ios-team-id" className="mb-1 block text-xs font-semibold text-[#334155]">
+              Apple Developer Team ID (optional)
+            </label>
+            <input
+              id="ios-team-id"
+              maxLength={32}
+              value={iosTeamIdInput}
+              onChange={(e) => setIosTeamIdInput(e.target.value)}
+              placeholder="e.g. AB12CD34EF"
+              className="h-9 w-full rounded-lg border border-[#CBD5E1] px-3 font-mono text-xs uppercase"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="secondary" type="button" onClick={() => setIosModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" loading={linkingIos}>
+              Save iOS Link
+            </Button>
+          </div>
+        </form>
+      </Modal>
 
       <Modal
         open={Boolean(rotatedSecret)}

@@ -7,7 +7,8 @@ namespace ESS.MultiGameNotifications.Core
     {
         AutoDetect = 0,
         NativeAndroidFidBridge = 1,
-        FirebaseUnitySdk = 2
+        FirebaseUnitySdk = 2,
+        NativeIosBridge = 3
     }
 
     public enum ESSPermissionPromptMode
@@ -39,6 +40,22 @@ namespace ESS.MultiGameNotifications.Core
 
         [Tooltip("Exact per-game Firebase Android App ID (mobilesdk_app_id from this game's google-services.json).")]
         public string ExpectedFirebaseAppId = string.Empty;
+
+        [Header("iOS Game Identity (Optional until iOS Release)")]
+        [Tooltip("Exact Apple iOS Bundle Identifier. Leave blank to reuse ExpectedPackageName when Android & iOS share the same bundle ID.")]
+        public string ExpectedIosBundleId = string.Empty;
+
+        [Tooltip("Exact per-game Firebase iOS App ID (GOOGLE_APP_ID from this game's GoogleService-Info.plist, e.g. 1:403886749307:ios:...).")]
+        public string ExpectedIosFirebaseAppId = string.Empty;
+
+        [Tooltip("Optional 10-character Apple Developer Team ID used by the Xcode postprocessor and diagnostics.")]
+        public string AppleTeamId = string.Empty;
+
+        [Tooltip("Uses Apple App Attest (iOS 14+) with DeviceCheck fallback via native Firebase App Check on iOS builds.")]
+        public bool EnableAppleAppCheck = true;
+
+        [Tooltip("Automatically ensures Firebase/Messaging and Firebase/AppCheck pods are declared in exported Xcode Podfiles.")]
+        public bool AutoGenerateIosPodfile = true;
 
         [Header("Central Backend Connection (HTTPS Only in Release)")]
         [Tooltip("HTTPS base URL of the central ESS Push Notification backend (e.g. https://push-api.emperorsmartsolutions.com).")]
@@ -99,12 +116,63 @@ namespace ESS.MultiGameNotifications.Core
         [Range(30, 900)]
         public float MaxRetryDelaySeconds = 300f;
 
+        public string GetExpectedPackageIdForPlatform(RuntimePlatform platform)
+        {
+            if (platform == RuntimePlatform.IPhonePlayer)
+            {
+                return !string.IsNullOrWhiteSpace(ExpectedIosBundleId)
+                    ? ExpectedIosBundleId.Trim()
+                    : (ExpectedPackageName ?? string.Empty).Trim();
+            }
+
+            return (ExpectedPackageName ?? string.Empty).Trim();
+        }
+
+        public string GetExpectedFirebaseAppIdForPlatform(RuntimePlatform platform)
+        {
+            if (platform == RuntimePlatform.IPhonePlayer)
+            {
+                return (ExpectedIosFirebaseAppId ?? string.Empty).Trim();
+            }
+
+            return (ExpectedFirebaseAppId ?? string.Empty).Trim();
+        }
+
+        public static string GetWirePlatformName(RuntimePlatform platform)
+        {
+            return platform == RuntimePlatform.IPhonePlayer ? "IOS" : "ANDROID";
+        }
+
         public bool ValidateBasicFields(out string error)
+        {
+            return ValidateBasicFieldsForPlatform(Application.platform, out error);
+        }
+
+        public bool ValidateBasicFieldsForPlatform(RuntimePlatform platform, out string error)
         {
             if (string.IsNullOrWhiteSpace(GameDisplayName))
             {
                 error = "GameDisplayName is empty.";
                 return false;
+            }
+
+            if (platform == RuntimePlatform.IPhonePlayer)
+            {
+                string iosBundle = GetExpectedPackageIdForPlatform(RuntimePlatform.IPhonePlayer);
+                if (string.IsNullOrWhiteSpace(iosBundle) || !iosBundle.Contains("."))
+                {
+                    error = "ExpectedIosBundleId (or ExpectedPackageName) must be a valid iOS bundle identifier.";
+                    return false;
+                }
+
+                if (string.IsNullOrWhiteSpace(ExpectedIosFirebaseAppId) || !ExpectedIosFirebaseAppId.Contains(":ios:"))
+                {
+                    error = "ExpectedIosFirebaseAppId must be a valid Firebase iOS App ID (1:<projectNumber>:ios:<hash>).";
+                    return false;
+                }
+
+                error = null;
+                return true;
             }
 
             if (string.IsNullOrWhiteSpace(ExpectedPackageName) || !ExpectedPackageName.Contains("."))

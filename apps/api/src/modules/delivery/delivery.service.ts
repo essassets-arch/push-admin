@@ -546,12 +546,13 @@ export class DeliveryService implements OnModuleInit, OnModuleDestroy {
 
         for (const target of campaign.targets) {
           if (await this.isCampaignCancelled(campaign.id)) break;
-          const primaryLink = target.game.firebaseLinks[0];
+          const activeAppIds = target.game.firebaseLinks
+            .filter((l) => l.firebaseAndroidApp.active)
+            .map((l) => l.firebaseAndroidAppId);
           if (
             !target.game.targetingEnabled ||
             target.game.deletedAt ||
-            !primaryLink ||
-            !primaryLink.firebaseAndroidApp.active
+            activeAppIds.length === 0
           ) {
             continue;
           }
@@ -560,7 +561,7 @@ export class DeliveryService implements OnModuleInit, OnModuleDestroy {
 
           for await (const batch of this.targetingService.iterateGameInstallationsInBatches(
             target.gameId,
-            primaryLink.firebaseAndroidAppId,
+            activeAppIds,
             segmentFilter,
             FCM_MULTICAST_BATCH_SIZE,
             onlyInstallationIds,

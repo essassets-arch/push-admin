@@ -61,7 +61,7 @@ namespace ESS.MultiGameNotifications.Networking
                 request.timeout = Math.Max(5, timeoutSeconds);
                 request.SetRequestHeader("Content-Type", "application/json; charset=utf-8");
                 request.SetRequestHeader("Accept", "application/json");
-                request.SetRequestHeader("X-ESS-SDK-Version", "1.1.0");
+                request.SetRequestHeader("X-ESS-SDK-Version", "1.3.0");
 
                 if (attestation != null &&
                     !string.IsNullOrWhiteSpace(attestation.HeaderName) &&

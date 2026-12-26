@@ -4,6 +4,7 @@ import { isValidGameTopicForSlug } from '@ess-push/shared';
 import { PrismaService } from '../../common/prisma/prisma.service';
 
 export interface SegmentFilterInput {
+  platform?: 'ANDROID' | 'IOS';
   appVersion?: string;
   locale?: string;
   countryCode?: string;
@@ -26,6 +27,7 @@ export interface ResolvedGameTarget {
   name: string;
   packageId: string;
   firebaseAndroidAppId: string;
+  firebaseAndroidAppIds: string[];
   defaultChannelId: string;
   topicName: string | null;
   estimatedInstallations: number;
@@ -43,13 +45,16 @@ export class TargetingService {
 
   private buildInstallationWhere(
     gameId: string,
-    firebaseAndroidAppId: string,
+    firebaseAndroidAppIds: string | string[],
     segment?: SegmentFilterInput | null,
     onlyInstallationIds?: string[] | null,
   ): Prisma.DeviceInstallationWhereInput {
+    const appIds = Array.isArray(firebaseAndroidAppIds)
+      ? firebaseAndroidAppIds
+      : [firebaseAndroidAppIds];
     const where: Prisma.DeviceInstallationWhereInput = {
       gameId,
-      firebaseAndroidAppId, // Strictly verifies installation belongs to game's registered Firebase Android App!
+      firebaseAndroidAppId: { in: appIds }, // Strictly verifies installation belongs to game's registered Firebase App(s) (Android & iOS)!
       deletedAt: null,
       status: 'ACTIVE',
       tokenStatus: 'VALID',
@@ -60,6 +65,7 @@ export class TargetingService {
     }
 
     if (segment) {
+      if (segment.platform) where.platform = segment.platform;
       if (segment.appVersion) where.appVersion = segment.appVersion;
       if (segment.locale) where.locale = segment.locale;
       if (segment.countryCode) where.countryCode = segment.countryCode.toUpperCase();
@@ -115,14 +121,13 @@ export class TargetingService {
         },
       });
 
-      const validInstallations = installations.filter((inst) => {
-        const primaryLink = inst.game.firebaseLinks[0];
-        return (
-          Boolean(primaryLink) &&
-          primaryLink.firebaseAndroidApp.active &&
-          primaryLink.firebaseAndroidAppId === inst.firebaseAndroidAppId
-        );
-      });
+      const validInstallations = installations.filter((inst) =>
+        inst.game.firebaseLinks.some(
+          (link) =>
+            link.firebaseAndroidApp.active &&
+            link.firebaseAndroidAppId === inst.firebaseAndroidAppId,
+        ),
+      );
 
       if (validInstallations.length !== uniqueInstallIds.length) {
         throw new BadRequestException({
@@ -144,16 +149,22 @@ export class TargetingService {
 
       const affectedGames: ResolvedGameTarget[] = Array.from(byGame.values())
         .sort((a, b) => a.game.name.localeCompare(b.game.name))
-        .map(({ game, count }) => ({
-          gameId: game.id,
-          slug: game.slug,
-          name: game.name,
-          packageId: game.packageId,
-          firebaseAndroidAppId: game.firebaseLinks[0].firebaseAndroidAppId,
-          defaultChannelId: game.defaultChannelId,
-          topicName: null,
-          estimatedInstallations: count,
-        }));
+        .map(({ game, count }) => {
+          const activeIds = game.firebaseLinks
+            .filter((l) => l.firebaseAndroidApp.active)
+            .map((l) => l.firebaseAndroidAppId);
+          return {
+            gameId: game.id,
+            slug: game.slug,
+            name: game.name,
+            packageId: game.packageId,
+            firebaseAndroidAppId: activeIds[0],
+            firebaseAndroidAppIds: activeIds,
+            defaultChannelId: game.defaultChannelId,
+            topicName: null,
+            estimatedInstallations: count,
+          };
+        });
 
       return {
         targetMode: CampaignTargetMode.SPECIFIC_DEVICES,
@@ -221,16 +232,17 @@ export class TargetingService {
 
     const resolved: ResolvedGameTarget[] = [];
     for (const g of games) {
-      const link = g.firebaseLinks[0];
-      if (!link || !link.firebaseAndroidApp.active) {
+      const activeLinks = g.firebaseLinks.filter((l) => l.firebaseAndroidApp.active);
+      if (activeLinks.length === 0) {
         if (input.targetMode === CampaignTargetMode.ALL_GAMES) {
           continue; // Skip unlinked games cleanly in ALL_GAMES snapshot
         }
         throw new BadRequestException({
           code: 'GAME_FIREBASE_UNLINKED',
-          message: `Game '${g.name}' does not have an active Firebase Android app registration.`,
+          message: `Game '${g.name}' does not have an active Firebase app registration.`,
         });
       }
+      const activeAppIds = activeLinks.map((l) => l.firebaseAndroidAppId);
 
       let topicName: string | null = null;
       let count = 0;
@@ -254,7 +266,7 @@ export class TargetingService {
       } else {
         const where = this.buildInstallationWhere(
           g.id,
-          link.firebaseAndroidAppId,
+          activeAppIds,
           input.targetMode === CampaignTargetMode.SEGMENT ? input.segmentFilter : null,
         );
         count = await this.prisma.deviceInstallation.count({ where });
@@ -265,7 +277,8 @@ export class TargetingService {
         slug: g.slug,
         name: g.name,
         packageId: g.packageId,
-        firebaseAndroidAppId: link.firebaseAndroidAppId,
+        firebaseAndroidAppId: activeAppIds[0],
+        firebaseAndroidAppIds: activeAppIds,
         defaultChannelId: g.defaultChannelId,
         topicName,
         estimatedInstallations: count,
@@ -293,7 +306,7 @@ export class TargetingService {
    */
   async *iterateGameInstallationsInBatches(
     gameId: string,
-    firebaseAndroidAppId: string,
+    firebaseAndroidAppIds: string | string[],
     segmentFilter?: SegmentFilterInput | null,
     batchSize = 500,
     onlyInstallationIds?: string[] | null,
@@ -312,7 +325,7 @@ export class TargetingService {
     const safeBatchSize = Math.min(500, Math.max(1, batchSize));
     const where = this.buildInstallationWhere(
       gameId,
-      firebaseAndroidAppId,
+      firebaseAndroidAppIds,
       segmentFilter,
       onlyInstallationIds,
     );

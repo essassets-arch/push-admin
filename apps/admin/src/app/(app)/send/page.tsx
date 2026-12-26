@@ -125,6 +125,7 @@ function SendComposerContent() {
   const [targetMode, setTargetMode] = useState<TargetMode>('SINGLE_GAME');
   const [selectedGameIds, setSelectedGameIds] = useState<string[]>([]);
   const [topicSuffix, setTopicSuffix] = useState('announcements');
+  const [segPlatform, setSegPlatform] = useState('');
   const [segAppVersion, setSegAppVersion] = useState('');
   const [segLocale, setSegLocale] = useState('');
   const [segCountry, setSegCountry] = useState('');
@@ -282,13 +283,14 @@ function SendComposerContent() {
   const computedSegmentFilter = useMemo(() => {
     if (targetMode !== 'SEGMENT') return undefined;
     const out: Record<string, string | number> = {};
+    if (segPlatform) out.platform = segPlatform;
     if (segAppVersion.trim()) out.appVersion = segAppVersion.trim();
     if (segLocale.trim()) out.locale = segLocale.trim();
     if (segCountry.trim().length === 2) out.countryCode = segCountry.trim().toUpperCase();
     if (segPermission) out.permissionStatus = segPermission;
     if (segActiveDays && Number(segActiveDays) > 0) out.activeWithinDays = Number(segActiveDays);
     return Object.keys(out).length > 0 ? out : undefined;
-  }, [targetMode, segAppVersion, segLocale, segCountry, segPermission, segActiveDays]);
+  }, [targetMode, segPlatform, segAppVersion, segLocale, segCountry, segPermission, segActiveDays]);
 
   const scheduledIsoUtc = useMemo(() => {
     if (!scheduleDateIst || !scheduleTimeIst) return null;
@@ -980,8 +982,26 @@ function SendComposerContent() {
               {targetMode === 'SEGMENT' && (
                 <div className="mt-4 grid grid-cols-1 gap-3 rounded-xl border border-[#E4E8F0] bg-[#FAFBFD] p-3.5 sm:grid-cols-3">
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#334155]">App Version</label>
+                    <label htmlFor="send-seg-platform" className="mb-1 block text-xs font-semibold text-[#334155]">
+                      Platform
+                    </label>
+                    <select
+                      id="send-seg-platform"
+                      name="segmentPlatform"
+                      value={segPlatform}
+                      onChange={(e) => setSegPlatform(e.target.value)}
+                      className="h-8 w-full rounded-lg border border-[#CBD5E1] bg-white px-2.5 text-xs"
+                    >
+                      <option value="">All Platforms (Android & iOS)</option>
+                      <option value="ANDROID">Android Only</option>
+                      <option value="IOS">iOS Only</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="send-seg-appver" className="mb-1 block text-xs font-semibold text-[#334155]">App Version</label>
                     <input
+                      id="send-seg-appver"
+                      name="segmentAppVersion"
                       value={segAppVersion}
                       onChange={(e) => setSegAppVersion(e.target.value)}
                       placeholder="e.g. 2.2.5"
@@ -1640,7 +1660,7 @@ function SendComposerContent() {
           <Card>
             <div className="mb-4 flex items-center justify-between gap-2">
               <h2 className="font-display text-sm font-bold text-[#0F172A]">
-                Live Android Preview
+                Live Mobile Preview
               </h2>
               <div className="flex items-center gap-1.5">
                 <span className="rounded-full bg-[#EFF6FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D4ED8]">

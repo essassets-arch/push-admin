@@ -550,6 +550,103 @@ namespace ESS.MultiGameNotifications.Tests.Runtime
             Assert.IsNotNull(badErr);
         }
 
+        [Test]
+        public void IosNativeProvider_AcceptsOnlyFcmToken_AndParsesRichTapPayloads()
+        {
+            var iosProvider = new ESSiOSPushProvider();
+            var regs = new List<ESSProviderRegistration>();
+            var messages = new List<ESSNotificationPayload>();
+            iosProvider.RegistrationUpdated += r => regs.Add(r);
+            iosProvider.MessageReceived += m => messages.Add(m);
+
+            iosProvider.HandleNativeRegistrationCallback("{\"identifier\":\"ios_fcm_tok_9876543210abcdef\",\"registrationType\":\"FCM_TOKEN\"}");
+            // Must reject mislabeled FID on iOS
+            iosProvider.HandleNativeRegistrationCallback("{\"identifier\":\"bad_fid_on_ios\",\"registrationType\":\"FID\"}");
+
+            Assert.AreEqual(1, regs.Count);
+            Assert.AreEqual(ESSRegistrationType.FcmToken, regs[0].RegistrationType);
+            Assert.AreEqual("ios_fcm_tok_9876543210abcdef", regs[0].Identifier);
+
+            iosProvider.HandleNativeMessageCallback(
+                "{\"title\":\"iOS Promo\",\"body\":\"Tap now\",\"foreground\":false,\"openedFromTap\":true," +
+                "\"keys\":[\"schemaVersion\",\"campaignId\",\"notificationType\",\"imageUrl\",\"clickUrl\"]," +
+                "\"values\":[\"1\",\"camp-ios-1\",\"IMAGE_URL\",\"https://push-api.emperorsmartsolutions.com/api/v1/media/notification-images/a.jpg\",\"https://emperorsmartsolutions.com/events\"]}");
+
+            Assert.AreEqual(1, messages.Count);
+            Assert.AreEqual("IMAGE_URL", messages[0].NotificationType);
+            Assert.IsTrue(messages[0].OpenedFromTap);
+            Assert.IsTrue(messages[0].HasImage);
+            Assert.IsTrue(messages[0].IsWebClickUrl);
+        }
+
+        [Test]
+        public void IosRegistrarAndAppCheck_SendIosPlatformAndNeverLeakRawJwt()
+        {
+            ESSNotificationSettings settings = CreateSettings("https://push-api.emperorsmartsolutions.com");
+            // Leave ExpectedIosBundleId empty -> must fall back cleanly to ExpectedPackageName!
+            settings.ExpectedIosBundleId = string.Empty;
+            settings.ExpectedIosFirebaseAppId = "1:403886749307:ios:aabbccddeeff0011223344";
+
+            long fakeNow = 1_750_000_000_000L;
+            const string appleJwt = "eyJhbGciOiJSUzI1NiJ9.AppleAppAttestToken_Secret.sig";
+            ESSiOSAppCheckAttestationProvider iosAppCheck = null;
+            iosAppCheck = new ESSiOSAppCheckAttestationProvider(
+                allowDebugInDebugBuild: false,
+                timeoutMs: 5_000,
+                nativeInitializerOverride: _ => true,
+                nativeTokenRequesterOverride: (reqId, _) =>
+                {
+                    iosAppCheck.HandleNativeAppCheckResult(
+                        $"{{\"requestId\":\"{reqId}\",\"ok\":true,\"token\":\"{appleJwt}\",\"expireTimeMs\":{fakeNow + 600_000L},\"provider\":\"AppAttest\",\"error\":\"\"}}");
+                },
+                utcNowMsOverride: () => fakeNow);
+
+            var transport = new FakeHttpTransport(ESSNotificationResult.Ok("OK", "Registered", 200));
+            var client = new ESSNotificationApiClient(
+                settings.BackendBaseUrl,
+                settings.RegistrationEndpointPath,
+                settings.RevocationEndpointPath,
+                settings.TelemetryEndpointPath,
+                false,
+                15,
+                transport,
+                iosAppCheck,
+                () => false);
+
+            var registrar = new ESSInstallationRegistrar(settings, client, new InMemoryKeyValueStore(), (_, __) => Task.CompletedTask);
+            var reg = new ESSProviderRegistration
+            {
+                Identifier = "ios_fcm_token_live_test_1234567890",
+                RegistrationType = ESSRegistrationType.FcmToken,
+                ProviderName = "iOSNativeFcmBridge"
+            };
+
+            ESSNotificationResult res = registrar.SyncRegistrationAsync(
+                reg,
+                settings.ExpectedPackageName,
+                "1.3.0",
+                "iOS 18.2",
+                "iPhone 16 Pro",
+                "en",
+                "Asia/Kolkata",
+                ESSNotificationPermissionState.Granted,
+                CancellationToken.None,
+                platformOverride: RuntimePlatform.IPhonePlayer).GetAwaiter().GetResult();
+
+            Assert.IsTrue(res.Success);
+            Assert.AreEqual(1, transport.Requests.Count);
+            Assert.IsTrue(transport.Requests[0].Body.Contains("\"platform\":\"IOS\""));
+            Assert.IsTrue(transport.Requests[0].Body.Contains("\"registrationType\":\"FCM_TOKEN\""));
+            Assert.IsTrue(transport.Requests[0].Body.Contains("\"firebaseAppId\":\"1:403886749307:ios:aabbccddeeff0011223344\""));
+            Assert.AreEqual("X-Firebase-AppCheck", transport.Requests[0].Attestation.HeaderName);
+            Assert.AreEqual("FIREBASE_APP_CHECK_APPATTEST", transport.Requests[0].Attestation.ProviderType);
+
+            foreach (string logLine in _capturedLogs)
+            {
+                Assert.IsFalse(logLine.Contains(appleJwt), $"Raw Apple App Check JWT leaked in logs: {logLine}");
+            }
+        }
+
         // === Test Doubles ===
 
         private static ESSNotificationApiClient CreateClient(ESSNotificationSettings s, IESSNotificationHttpTransport transport, bool isDev)

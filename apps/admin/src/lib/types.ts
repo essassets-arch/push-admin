@@ -22,6 +22,8 @@ export interface GameFirebaseLinkSummary {
     id: string;
     firebaseAppId: string;
     packageName: string;
+    platform?: 'ANDROID' | 'IOS';
+    appleTeamId?: string | null;
     displayName: string;
     active: boolean;
     firebaseProject: {
@@ -39,6 +41,7 @@ export interface GameListItem {
   name: string;
   packageId: string;
   platform: 'ANDROID' | 'IOS';
+  platforms?: Array<'ANDROID' | 'IOS'>;
   currentVersion: string;
   targetingEnabled: boolean;
   status: 'ACTIVE' | 'PAUSED' | 'DRAFT' | 'ARCHIVED';
@@ -49,6 +52,7 @@ export interface GameListItem {
   updatedAt: string;
   firebaseProjectId: string | null;
   firebaseAppId: string | null;
+  iosFirebaseAppId?: string | null;
   registeredInstallations: number;
   activeTokens: number;
   totalInstallations?: number;

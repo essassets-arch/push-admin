@@ -2,6 +2,25 @@
 
 All notable changes to the reusable ESS Multi-Game Push Notification Unity UPM package are recorded here.
 
+## [1.3.0] — 2026-12-26
+
+### Added
+- **Full Native iOS Push Notifications & Apple App Check (`App Attest` / `DeviceCheck`):**
+  - Added Objective-C++ native iOS plugin (`Runtime/Plugins/iOS/ESSiOSNotificationBridge.h` & `.mm`) handling `UNUserNotificationCenter`, `FIRMessaging` token acquisition (`FCM_TOKEN`), foreground banner presentation, cold-start/background tap payloads (preserving `notificationType`, `imageUrl`, `clickUrl`, `deepLink`, `campaignId`, `fcm_options.image`), and `FIRAppCheck` (`FIRAppAttestProvider` on iOS 14+ real devices with `FIRDeviceCheckProvider` fallback).
+  - Added `ESSiOSPushProvider` (`IESSPushProvider`) and `ESSiOSAppCheckAttestationProvider` (`IESSAttestationProvider`), automatically selected on `RuntimePlatform.IPhonePlayer` by `ESSFirebaseService` and `ESSNotificationManager` with zero changes to Android behavior.
+  - Extended `ESSNotificationSettings` with optional `ExpectedIosBundleId` (defaults to `ExpectedPackageName`), `ExpectedIosFirebaseAppId`, `AppleTeamId`, `EnableAppleAppCheck`, and `AutoGenerateIosPodfile`.
+  - Added `ESSiOSPostProcessBuild` (`Editor/ESSiOSPostProcessBuild.cs`) to automatically embed `Assets/Plugins/iOS/GoogleService-Info.plist`, enable `Push Notifications` + `remote-notification` background mode, add `-ObjC`, and inject `Firebase/Messaging` + `Firebase/AppCheck` pods idempotently into Xcode `Podfile`.
+  - Extended `ESSNotificationValidator` with XXE-safe `ValidateGoogleServiceInfoPlist`, `ValidateIosProjectSetup`, `ESSIosPushPreprocessValidator`, and forbidden `.p8` APNs key scanning in `Assets/`.
+  - Bumped `X-ESS-SDK-Version` header to `1.3.0` and added dedicated iOS EditMode & PlayMode NUnit tests.
+
+## [1.2.0] — 2026-12-22
+
+### Added
+- **Rich Notification Types (`TEXT`, `IMAGE`, `IMAGE_URL`):**
+  - Added bounded HTTPS `Bitmap` download and `BigPictureStyle` rendering in `ESSAndroidNotificationBridge.java` for foreground/custom Android notifications.
+  - Added `AutoOpenHttpsClickUrls` support in `ESSNotificationOpenHandler.cs` for `IMAGE_URL` webpage redirects alongside custom in-game deep links.
+  - Added `Documentation/IOS_RICH_NOTIFICATIONS.md` Notification Service Extension guide.
+
 ## [1.1.0] — 2026-12-18
 
 ### Added
