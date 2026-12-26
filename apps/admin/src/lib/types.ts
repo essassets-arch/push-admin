@@ -125,7 +125,7 @@ export interface InstallationItem {
   identifierType?: 'FID' | 'FCM_TOKEN';
   fcmTokenMasked: string;
   tokenStatus: 'VALID' | 'STALE' | 'INVALID' | 'UNREGISTERED';
-  permissionStatus: 'GRANTED' | 'DENIED' | 'NOT_DETERMINED' | 'UNKNOWN';
+  permissionStatus: 'GRANTED' | 'PROVISIONAL' | 'DENIED' | 'NOT_DETERMINED' | 'UNKNOWN';
   attestationStatus?:
     | 'UNVERIFIED'
     | 'DEV_BYPASS'
@@ -403,6 +403,178 @@ export interface GameAnalyticsRow {
     fcmAcceptanceRatePct: number | null;
     openRateVsFcmAcceptedPct: number | null;
     openRateVsDisplayedPct: number | null;
+  };
+}
+
+export interface PublisherPerGameRow {
+  id: string;
+  slug: string;
+  name: string;
+  packageId: string;
+  status: string;
+  targetingEnabled: boolean;
+  currentVersion: string;
+  lastActivityAt: string | null;
+  storeDownloads: number | null;
+  androidDownloads: number | null;
+  iosDownloads: number | null;
+  totalRegistered: number;
+  registeredInRange: number;
+  activeDevices: number;
+  activeInRange: number;
+  eligibleDevices: number;
+  androidRegistered: number;
+  iosRegistered: number;
+  permissions: {
+    granted: number;
+    provisional: number;
+    denied: number;
+    notDetermined: number;
+    unknown: number;
+  };
+  messagesSubmitted: number;
+  fcmAccepted: number;
+  failedSends: number;
+  failedPermanent: number;
+  failedTransient: number;
+  received: number;
+  displayed: number;
+  opened: number;
+  actionClicked: number;
+  clicked: number;
+  rates: {
+    allowedRatePct: number | null;
+    fcmAcceptanceRatePct: number | null;
+    clickRateVsAcceptedPct: number | null;
+    clickRateVsDisplayedPct: number | null;
+  };
+}
+
+export interface RecentNotificationClickItem {
+  id: string;
+  campaignId: string;
+  campaignName: string;
+  notificationTitle: string;
+  gameId: string;
+  gameName: string;
+  installationId: string;
+  platform: 'ANDROID' | 'IOS';
+  deviceModel: string | null;
+  fcmTokenMasked: string;
+  notificationId: string | null;
+  eventType: 'notification_opened' | 'notification_action_clicked';
+  occurredAtUtc: string;
+}
+
+export interface PublisherAnalyticsResponse {
+  range: { preset: string; from: string; to: string; displayTimezone: string };
+  filters: { gameId: string | null; platform: 'ANDROID' | 'IOS' | null };
+  storeDownloads: {
+    hasStoreData: boolean;
+    totalDownloads: number | null;
+    androidDownloads: number | null;
+    iosDownloads: number | null;
+    lastUpdatedAt: string | null;
+    sources: string[];
+  };
+  devices: {
+    totalRegistered: number;
+    registeredInRange: number;
+    activeDevices: number;
+    activeInRange: number;
+    eligibleDevices: number;
+    androidRegistered: number;
+    iosRegistered: number;
+    androidEligible: number;
+    iosEligible: number;
+    permissions: {
+      granted: number;
+      provisional: number;
+      denied: number;
+      notDetermined: number;
+      unknown: number;
+      optInRatePct: number | null;
+    };
+    tokenHealth: {
+      valid: number;
+      stale: number;
+      invalid: number;
+      unregistered: number;
+    };
+    statusBreakdown: {
+      active: number;
+      disabled: number;
+      revoked: number;
+    };
+  };
+  notifications: {
+    submitted: number;
+    fcmAccepted: number;
+    failed: number;
+    failedPermanent: number;
+    failedTransient: number;
+    received: number;
+    displayed: number;
+    opened: number;
+    actionClicked: number;
+    clicked: number;
+    rates: {
+      registeredVsDownloadsPct: number | null;
+      allowedVsRegisteredPct: number | null;
+      eligibleVsRegisteredPct: number | null;
+      fcmAcceptanceRatePct: number | null;
+      receivedVsAcceptedPct: number | null;
+      displayedVsAcceptedPct: number | null;
+      clickRateVsAcceptedPct: number | null;
+      clickRateVsDisplayedPct: number | null;
+    };
+  };
+  dailySeries: Array<{
+    day: string;
+    submitted: number;
+    fcmAccepted: number;
+    failed: number;
+    received: number;
+    displayed: number;
+    opened: number;
+    clicked: number;
+  }>;
+  errorBreakdown: Array<{ errorCode: string; status: string; count: number }>;
+  perGame: PublisherPerGameRow[];
+  recentClicks: RecentNotificationClickItem[];
+  metricDefinitions: Record<string, string>;
+}
+
+export interface DeviceBreakdownSummary {
+  totalRegistered: number;
+  activeDevices: number;
+  eligibleDevices: number;
+  androidCount: number;
+  iosCount: number;
+  permissions: {
+    granted: number;
+    provisional: number;
+    denied: number;
+    notDetermined: number;
+    unknown: number;
+  };
+  tokens: {
+    valid: number;
+    stale: number;
+    invalid: number;
+    unregistered: number;
+  };
+  statuses: {
+    active: number;
+    disabled: number;
+    revoked: number;
+  };
+  attestations: {
+    verified: number;
+    signedKey: number;
+    devTest: number;
+    unverified: number;
+    failed: number;
   };
 }
 

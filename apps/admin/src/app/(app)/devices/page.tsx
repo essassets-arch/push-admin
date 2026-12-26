@@ -2,7 +2,16 @@
 
 import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { Ban, CheckCircle2, Search, ShieldOff, Smartphone } from 'lucide-react';
+import {
+  Activity,
+  Ban,
+  Bell,
+  CheckCircle2,
+  Search,
+  ShieldCheck,
+  ShieldOff,
+  Smartphone,
+} from 'lucide-react';
 import { useAuth } from '@/components/auth/AuthContext';
 import {
   Button,
@@ -19,8 +28,9 @@ import {
   useToast,
 } from '@/components/ui/Primitives';
 import { ApiError, apiFetch } from '@/lib/api-client';
-import { formatIstDateTime } from '@/lib/format';
+import { formatIstDateTime, formatNumber, formatPercent } from '@/lib/format';
 import type {
+  DeviceBreakdownSummary,
   GameListItem,
   InstallationDetailResponse,
   InstallationItem,
@@ -45,7 +55,7 @@ function formatVerificationLabel(status?: InstallationItem['attestationStatus'])
 }
 
 const FILTER_PILL_CLS =
-  'h-10 rounded-full border border-[#E2E5F0] bg-[#FAFBFD] px-3.5 text-xs font-medium text-[#0E1117] transition-all focus:border-[#8B92F6] focus:bg-white focus:ring-2 focus:ring-[#EEF0FF]';
+  'h-10 rounded-full border border-[#E2E5F0] bg-[#FAFBFD] pr-8 pl-3.5 text-xs font-medium text-[#0E1117] transition-all focus:border-[#8B92F6] focus:bg-white focus:ring-2 focus:ring-[#EEF0FF]';
 
 function DevicesContent() {
   const searchParams = useSearchParams();
@@ -55,6 +65,7 @@ function DevicesContent() {
 
   const [games, setGames] = useState<GameListItem[]>([]);
   const [items, setItems] = useState<InstallationItem[]>([]);
+  const [summary, setSummary] = useState<DeviceBreakdownSummary | null>(null);
   const [pagination, setPagination] = useState<PaginationMeta>({
     page: 1,
     limit: 25,
@@ -69,8 +80,13 @@ function DevicesContent() {
   const [appVersion, setAppVersion] = useState('');
   const [status, setStatus] = useState(searchParams.get('status') || '');
   const [tokenStatus, setTokenStatus] = useState('');
+  const [permissionStatus, setPermissionStatus] = useState(
+    searchParams.get('permissionStatus') || '',
+  );
   const [onlyStale, setOnlyStale] = useState(searchParams.get('onlyStale') === 'true');
-  const [onlyDuplicates, setOnlyDuplicates] = useState(searchParams.get('onlyDuplicates') === 'true');
+  const [onlyDuplicates, setOnlyDuplicates] = useState(
+    searchParams.get('onlyDuplicates') === 'true',
+  );
   const [page, setPage] = useState(1);
 
   const [loading, setLoading] = useState(true);
@@ -103,6 +119,21 @@ function DevicesContent() {
     return () => clearTimeout(t);
   }, [search]);
 
+  const loadSummary = useCallback(async () => {
+    try {
+      const qs = new URLSearchParams();
+      if (gameId) qs.set('gameId', gameId);
+      if (platform) qs.set('platform', platform);
+      if (appVersion.trim()) qs.set('appVersion', appVersion.trim());
+      const res = await apiFetch<DeviceBreakdownSummary>(
+        `/installations/summary${qs.toString() ? `?${qs.toString()}` : ''}`,
+      );
+      setSummary(res);
+    } catch {
+      // Keep previous summary quietly if summary request fails
+    }
+  }, [gameId, platform, appVersion]);
+
   const loadDevices = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -114,6 +145,7 @@ function DevicesContent() {
       if (appVersion.trim()) qs.set('appVersion', appVersion.trim());
       if (status) qs.set('status', status);
       if (tokenStatus) qs.set('tokenStatus', tokenStatus);
+      if (permissionStatus) qs.set('permissionStatus', permissionStatus);
       if (onlyStale) qs.set('onlyStale', 'true');
       if (onlyDuplicates) qs.set('onlyDuplicates', 'true');
 
@@ -127,7 +159,22 @@ function DevicesContent() {
     } finally {
       setLoading(false);
     }
-  }, [page, debouncedSearch, gameId, platform, appVersion, status, tokenStatus, onlyStale, onlyDuplicates]);
+  }, [
+    page,
+    debouncedSearch,
+    gameId,
+    platform,
+    appVersion,
+    status,
+    tokenStatus,
+    permissionStatus,
+    onlyStale,
+    onlyDuplicates,
+  ]);
+
+  useEffect(() => {
+    void loadSummary();
+  }, [loadSummary]);
 
   useEffect(() => {
     void loadDevices();
@@ -141,7 +188,11 @@ function DevicesContent() {
       const res = await apiFetch<InstallationDetailResponse>(`/installations/${id}`);
       setDetail(res);
     } catch {
-      pushToast({ type: 'error', title: 'Load failed', message: 'Could not load installation details.' });
+      pushToast({
+        type: 'error',
+        title: 'Load failed',
+        message: 'Could not load installation details.',
+      });
     } finally {
       setLoadingDetail(false);
     }
@@ -153,7 +204,11 @@ function DevicesContent() {
     try {
       if (actionTarget.type === 'revoke') {
         await apiFetch(`/installations/${actionTarget.id}/revoke`, { method: 'POST' });
-        pushToast({ type: 'success', title: 'Registration revoked', message: 'Device will no longer receive notifications.' });
+        pushToast({
+          type: 'success',
+          title: 'Registration revoked',
+          message: 'Device will no longer receive notifications.',
+        });
       } else {
         await apiFetch(`/installations/${actionTarget.id}/disable`, {
           method: 'PATCH',
@@ -161,11 +216,14 @@ function DevicesContent() {
         });
         pushToast({
           type: 'success',
-          title: actionTarget.type === 'disable' ? 'Installation disabled' : 'Installation re-enabled',
+          title:
+            actionTarget.type === 'disable'
+              ? 'Installation disabled'
+              : 'Installation re-enabled',
         });
       }
       setActionTarget(null);
-      await loadDevices();
+      await Promise.all([loadDevices(), loadSummary()]);
       if (inspectId === actionTarget.id) {
         await openInspector(actionTarget.id);
       }
@@ -180,19 +238,213 @@ function DevicesContent() {
     }
   };
 
+  const activeSharePct =
+    summary && summary.totalRegistered > 0
+      ? (summary.activeDevices / summary.totalRegistered) * 100
+      : null;
+
   return (
     <div>
       <PageHeader
         title="Devices"
-        subtitle="Inspect per-game installations, token health, and notification permissions. Sensitive tokens are always masked."
+        subtitle="Detailed per-game device breakdown, notification permission health, and masked installations."
         breadcrumbs={[{ label: 'Overview', href: '/overview' }, { label: 'Devices' }]}
       />
 
+      {/* Detailed Device Breakdown Strip */}
+      {summary && (
+        <div className="mb-5 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {/* 1. Registered & Platform Split */}
+          <div className="rounded-[22px] border border-[#ECEEF5] bg-white p-5 shadow-[0_2px_14px_rgba(15,23,42,0.03)]">
+            <div className="flex items-center justify-between text-[13px] font-medium text-[#5D657A]">
+              <span className="flex items-center gap-2">
+                <Smartphone className="h-4 w-4 text-[#0E1117]" /> Registered Devices
+              </span>
+            </div>
+            <div className="mt-3 font-display text-[30px] leading-none font-semibold text-[#0E1117] tabular-nums">
+              {formatNumber(summary.totalRegistered)}
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setPlatform((p) => (p === 'ANDROID' ? '' : 'ANDROID'));
+                  setPage(1);
+                }}
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                  platform === 'ANDROID'
+                    ? 'bg-[#15803D] text-white'
+                    : 'bg-[#EDFBF3] text-[#15803D] hover:bg-[#D3F4E0]'
+                }`}
+              >
+                Android: {formatNumber(summary.androidCount)}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPlatform((p) => (p === 'IOS' ? '' : 'IOS'));
+                  setPage(1);
+                }}
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                  platform === 'IOS'
+                    ? 'bg-[#111318] text-white ring-2 ring-[#8B92F6]'
+                    : 'bg-[#111318] text-white opacity-90 hover:opacity-100'
+                }`}
+              >
+                iOS: {formatNumber(summary.iosCount)}
+              </button>
+            </div>
+          </div>
+
+          {/* 2. Recently Active Devices */}
+          <div className="rounded-[22px] border border-[#ECEEF5] bg-white p-5 shadow-[0_2px_14px_rgba(15,23,42,0.03)]">
+            <div className="flex items-center justify-between text-[13px] font-medium text-[#5D657A]">
+              <span className="flex items-center gap-2">
+                <Activity className="h-4 w-4 text-[#4F46E5]" /> Active Devices (30d)
+              </span>
+              <span className="font-mono text-[11px] font-semibold text-[#4F46E5]">
+                {formatPercent(activeSharePct)}
+              </span>
+            </div>
+            <div className="mt-3 font-display text-[30px] leading-none font-semibold text-[#0E1117] tabular-nums">
+              {formatNumber(summary.activeDevices)}
+            </div>
+            <div className="ess-hatched-track mt-3.5 h-2 w-full overflow-hidden rounded-full">
+              <div
+                className="h-full rounded-full bg-[#9BA0F9]"
+                style={{
+                  width: `${
+                    summary.totalRegistered > 0
+                      ? Math.min(
+                          100,
+                          Math.max(4, Math.round((summary.activeDevices / summary.totalRegistered) * 100)),
+                        )
+                      : 0
+                  }%`,
+                }}
+              />
+            </div>
+          </div>
+
+          {/* 3. Notification Permission Breakdown (Clickable Filters) */}
+          <div className="rounded-[22px] border border-[#ECEEF5] bg-white p-5 shadow-[0_2px_14px_rgba(15,23,42,0.03)]">
+            <div className="flex items-center justify-between text-[13px] font-medium text-[#5D657A]">
+              <span className="flex items-center gap-2">
+                <Bell className="h-4 w-4 text-[#16A34A]" /> Permission Breakdown
+              </span>
+              {permissionStatus && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPermissionStatus('');
+                    setPage(1);
+                  }}
+                  className="text-[11px] font-semibold text-[#4F46E5] hover:underline cursor-pointer"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+            <div className="mt-3 grid grid-cols-2 gap-1.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => {
+                  setPermissionStatus((p) => (p === 'GRANTED' ? '' : 'GRANTED'));
+                  setPage(1);
+                }}
+                className={`flex items-center justify-between rounded-xl px-2.5 py-1.5 font-medium transition-all cursor-pointer ${
+                  permissionStatus === 'GRANTED'
+                    ? 'bg-[#15803D] text-white'
+                    : 'bg-[#EDFBF3] text-[#15803D] hover:bg-[#D3F4E0]'
+                }`}
+              >
+                <span>Allowed</span>
+                <strong className="font-mono">{formatNumber(summary.permissions.granted)}</strong>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPermissionStatus((p) => (p === 'DENIED' ? '' : 'DENIED'));
+                  setPage(1);
+                }}
+                className={`flex items-center justify-between rounded-xl px-2.5 py-1.5 font-medium transition-all cursor-pointer ${
+                  permissionStatus === 'DENIED'
+                    ? 'bg-[#DC2626] text-white'
+                    : 'bg-[#FEF2F2] text-[#B91C1C] hover:bg-[#FAD6D6]'
+                }`}
+              >
+                <span>Denied</span>
+                <strong className="font-mono">{formatNumber(summary.permissions.denied)}</strong>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPermissionStatus((p) => (p === 'PROVISIONAL' ? '' : 'PROVISIONAL'));
+                  setPage(1);
+                }}
+                className={`flex items-center justify-between rounded-xl px-2.5 py-1.5 font-medium transition-all cursor-pointer ${
+                  permissionStatus === 'PROVISIONAL'
+                    ? 'bg-[#4F46E5] text-white'
+                    : 'bg-[#EEF0FF] text-[#4F46E5] hover:bg-[#DCE0FE]'
+                }`}
+              >
+                <span>Provisional</span>
+                <strong className="font-mono">
+                  {formatNumber(summary.permissions.provisional)}
+                </strong>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPermissionStatus((p) => (p === 'UNKNOWN' ? '' : 'UNKNOWN'));
+                  setPage(1);
+                }}
+                className={`flex items-center justify-between rounded-xl px-2.5 py-1.5 font-medium transition-all cursor-pointer ${
+                  permissionStatus === 'UNKNOWN'
+                    ? 'bg-[#111318] text-white'
+                    : 'bg-[#F4F5FA] text-[#5D657A] hover:bg-[#E5E8F2]'
+                }`}
+              >
+                <span>Unknown</span>
+                <strong className="font-mono">
+                  {formatNumber(summary.permissions.unknown + summary.permissions.notDetermined)}
+                </strong>
+              </button>
+            </div>
+          </div>
+
+          {/* 4. Eligible & Token Health */}
+          <div className="rounded-[22px] border border-[#ECEEF5] bg-white p-5 shadow-[0_2px_14px_rgba(15,23,42,0.03)]">
+            <div className="flex items-center justify-between text-[13px] font-medium text-[#5D657A]">
+              <span className="flex items-center gap-2">
+                <ShieldCheck className="h-4 w-4 text-[#4F46E5]" /> Eligible for Push
+              </span>
+              <span className="font-mono text-[11px] font-medium text-[#8E95A9]">
+                Verified: {formatNumber(summary.attestations.verified)}
+              </span>
+            </div>
+            <div className="mt-3 font-display text-[30px] leading-none font-semibold text-[#0E1117] tabular-nums">
+              {formatNumber(summary.eligibleDevices)}
+            </div>
+            <p className="mt-2.5 text-[11px] text-[#8E95A9]">
+              Valid: <strong className="text-[#15803D]">{formatNumber(summary.tokens.valid)}</strong>{' '}
+              · Stale:{' '}
+              <strong className="text-[#B45309]">{formatNumber(summary.tokens.stale)}</strong> ·
+              Invalid:{' '}
+              <strong className="text-[#DC2626]">{formatNumber(summary.tokens.invalid)}</strong>
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Filter Toolbar */}
       <Card padding="p-4" className="mb-5 space-y-3.5">
         <div className="grid grid-cols-1 gap-2.5 md:grid-cols-12">
           <div className="relative md:col-span-4">
             <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#8E95A9]" />
             <input
+              id="devices-search"
+              name="devicesSearch"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search installation ID, model, or masked token..."
@@ -200,6 +452,8 @@ function DevicesContent() {
             />
           </div>
           <select
+            id="devices-game-filter"
+            name="devicesGameId"
             aria-label="Filter by game"
             value={gameId}
             onChange={(e) => {
@@ -216,15 +470,19 @@ function DevicesContent() {
             ))}
           </select>
           <input
+            id="devices-version-filter"
+            name="devicesAppVersion"
             value={appVersion}
             onChange={(e) => {
               setAppVersion(e.target.value);
               setPage(1);
             }}
             placeholder="App version..."
-            className={`${FILTER_PILL_CLS} md:col-span-2`}
+            className="h-10 rounded-full border border-[#E2E5F0] bg-[#FAFBFD] px-3.5 text-xs font-medium text-[#0E1117] transition-all focus:border-[#8B92F6] focus:bg-white focus:ring-2 focus:ring-[#EEF0FF] md:col-span-2"
           />
           <select
+            id="devices-status-filter"
+            name="devicesStatus"
             aria-label="Filter by registration status"
             value={status}
             onChange={(e) => {
@@ -242,13 +500,15 @@ function DevicesContent() {
 
         <div className="flex flex-wrap items-center gap-2 border-t border-[#F1F3F9] pt-3.5">
           <select
+            id="devices-platform-filter"
+            name="devicesPlatform"
             aria-label="Filter by platform"
             value={platform}
             onChange={(e) => {
               setPlatform(e.target.value);
               setPage(1);
             }}
-            className="h-8.5 rounded-full border border-[#E2E5F0] bg-[#FAFBFD] px-3.5 text-xs font-medium text-[#0E1117] focus:border-[#8B92F6] focus:bg-white"
+            className="h-8.5 rounded-full border border-[#E2E5F0] bg-[#FAFBFD] pr-8 pl-3.5 text-xs font-medium text-[#0E1117] focus:border-[#8B92F6] focus:bg-white"
           >
             <option value="">All Platforms</option>
             <option value="ANDROID">Android</option>
@@ -256,13 +516,34 @@ function DevicesContent() {
           </select>
 
           <select
+            id="devices-permission-filter"
+            name="devicesPermission"
+            aria-label="Filter by notification permission"
+            value={permissionStatus}
+            onChange={(e) => {
+              setPermissionStatus(e.target.value);
+              setPage(1);
+            }}
+            className="h-8.5 rounded-full border border-[#E2E5F0] bg-[#FAFBFD] pr-8 pl-3.5 text-xs font-medium text-[#0E1117] focus:border-[#8B92F6] focus:bg-white"
+          >
+            <option value="">All Permissions</option>
+            <option value="GRANTED">Allowed (Granted)</option>
+            <option value="PROVISIONAL">Provisional (iOS)</option>
+            <option value="DENIED">Denied</option>
+            <option value="NOT_DETERMINED">Not Asked</option>
+            <option value="UNKNOWN">Unknown</option>
+          </select>
+
+          <select
+            id="devices-token-filter"
+            name="devicesTokenStatus"
             aria-label="Filter by token status"
             value={tokenStatus}
             onChange={(e) => {
               setTokenStatus(e.target.value);
               setPage(1);
             }}
-            className="h-8.5 rounded-full border border-[#E2E5F0] bg-[#FAFBFD] px-3.5 text-xs font-medium text-[#0E1117] focus:border-[#8B92F6] focus:bg-white"
+            className="h-8.5 rounded-full border border-[#E2E5F0] bg-[#FAFBFD] pr-8 pl-3.5 text-xs font-medium text-[#0E1117] focus:border-[#8B92F6] focus:bg-white"
           >
             <option value="">All Token States</option>
             <option value="VALID">Valid</option>
@@ -311,7 +592,7 @@ function DevicesContent() {
         <EmptyState
           icon={<Smartphone className="h-5 w-5" />}
           title="No game installations found"
-          description="Registered player devices appear automatically once your mobile games integrate the push notification package."
+          description="Try adjusting your filters or wait for mobile game installations to register."
         />
       ) : (
         <Card padding="p-0" className="overflow-hidden">
@@ -385,8 +666,8 @@ function DevicesContent() {
                         </span>
                       </div>
                     </td>
-                    <td className="px-6 py-4 text-right">
-                      <div className="flex items-center justify-end gap-2.5">
+                    <td className="px-6 py-4 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center justify-end gap-2.5">
                         <span className="font-mono text-xs text-[#5D657A] tabular-nums">
                           {formatIstDateTime(d.lastActivityAt)}
                         </span>
@@ -478,7 +759,9 @@ function DevicesContent() {
               <div className="flex justify-between py-3">
                 <dt className="text-[#8E95A9]">Registration Type</dt>
                 <dd className="font-mono text-[#0E1117]">
-                  {detail.installation.identifierType === 'FID' ? 'Firebase Installation ID (FID)' : 'Legacy Push Token'}
+                  {detail.installation.identifierType === 'FID'
+                    ? 'Firebase Installation ID (FID)'
+                    : 'Legacy Push Token'}
                 </dd>
               </div>
               <div className="flex justify-between py-3">

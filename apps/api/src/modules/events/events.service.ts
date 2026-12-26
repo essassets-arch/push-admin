@@ -53,6 +53,10 @@ export class EventsService {
 
     const dedupeKey = `${dto.campaignId}:${installation.id}:${dto.eventType}`;
     const occurredAtUtc = dto.occurredAtUtc ? new Date(dto.occurredAtUtc) : new Date();
+    const mergedMetadata: Record<string, string | number | boolean> = {
+      ...(dto.metadata ?? {}),
+      ...(dto.notificationId?.trim() ? { notificationId: dto.notificationId.trim() } : {}),
+    };
 
     const created = await this.prisma.notificationEvent.upsert({
       where: { dedupeKey },
@@ -65,7 +69,7 @@ export class EventsService {
         eventType: dto.eventType,
         payloadVersion: dto.payloadVersion?.trim() || '1',
         occurredAtUtc,
-        metadataJson: (dto.metadata ?? {}) as Prisma.InputJsonValue,
+        metadataJson: mergedMetadata as Prisma.InputJsonValue,
       },
     });
 

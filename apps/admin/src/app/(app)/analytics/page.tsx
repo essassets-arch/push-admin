@@ -1,8 +1,23 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { BarChart3, Info } from 'lucide-react';
+import {
+  Activity,
+  AlertTriangle,
+  ArrowUpRight,
+  BarChart3,
+  Bell,
+  BellOff,
+  CheckCircle2,
+  Download,
+  Info,
+  MousePointerClick,
+  Plus,
+  ShieldCheck,
+  Smartphone,
+  Upload,
+} from 'lucide-react';
 import {
   Bar,
   BarChart,
@@ -13,33 +28,22 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { useAuth } from '@/components/auth/AuthContext';
 import {
   Button,
   Card,
   CircleActionIcon,
   EmptyState,
   ErrorState,
+  Modal,
   PageHeader,
   StatusBadge,
   TableSkeleton,
+  useToast,
 } from '@/components/ui/Primitives';
-import { apiFetch } from '@/lib/api-client';
-import { formatIstDateTime, formatNumber, formatPercent } from '@/lib/format';
-import type { GameAnalyticsRow, GameListItem } from '@/lib/types';
-
-interface DeliveryAnalyticsResponse {
-  dailySeries: Array<{
-    day: string;
-    submitted: number;
-    fcmAccepted: number;
-    failed: number;
-    received: number;
-    displayed: number;
-    opened: number;
-  }>;
-  errorBreakdown: Array<{ errorCode: string; status: string; count: number }>;
-  metricDefinitions: Record<string, string>;
-}
+import { ApiError, apiFetch } from '@/lib/api-client';
+import { formatIstDateTime, formatNumber, formatPercent, humanStatusLabel } from '@/lib/format';
+import type { GameListItem, PublisherAnalyticsResponse } from '@/lib/types';
 
 interface CampaignAnalyticsRow {
   id: string;
@@ -52,6 +56,7 @@ interface CampaignAnalyticsRow {
   deliveryTelemetryReceived: number;
   notificationsDisplayed: number;
   notificationsOpened: number;
+  notificationActionsClicked?: number;
   submittedAt: string | null;
   createdAt: string;
   rates: {
@@ -67,24 +72,64 @@ const PRESETS = [
   { key: '7d', label: 'Last 7 Days' },
   { key: '30d', label: 'Last 30 Days' },
   { key: 'custom', label: 'Custom' },
-];
+] as const;
+
+const PLATFORMS = [
+  { key: '', label: 'Android + iOS' },
+  { key: 'ANDROID', label: 'Android' },
+  { key: 'IOS', label: 'iOS' },
+] as const;
+
+const MODAL_INPUT_CLS =
+  'h-10 w-full rounded-xl border border-[#E2E5F0] bg-[#FAFBFD] px-3.5 text-sm text-[#0E1117] placeholder:text-[#9DA4B8] transition-all focus:border-[#8B92F6] focus:bg-white focus:ring-2 focus:ring-[#EEF0FF]';
+
+function formatOptionalCount(val: number | null | undefined): string {
+  if (val === null || val === undefined) return '—';
+  return formatNumber(val);
+}
+
+function pctBarWidth(numerator: number, denominator: number): number {
+  if (denominator <= 0 || numerator <= 0) return 0;
+  return Math.min(100, Math.max(3, Math.round((numerator / denominator) * 100)));
+}
 
 export default function AnalyticsPage() {
+  const { hasPermission } = useAuth();
+  const { pushToast } = useToast();
+  const canRecordDownloads = hasPermission('games:write');
+
   const [preset, setPreset] = useState('30d');
   const [customFrom, setCustomFrom] = useState('');
   const [customTo, setCustomTo] = useState('');
   const [gameId, setGameId] = useState('');
+  const [platform, setPlatform] = useState('');
   const [gamesList, setGamesList] = useState<GameListItem[]>([]);
 
-  const [gameStats, setGameStats] = useState<GameAnalyticsRow[]>([]);
+  const [pub, setPub] = useState<PublisherAnalyticsResponse | null>(null);
   const [campaignStats, setCampaignStats] = useState<CampaignAnalyticsRow[]>([]);
-  const [deliveryStats, setDeliveryStats] = useState<DeliveryAnalyticsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  // Record / Import Store Downloads Modal
+  const [downloadsModalOpen, setDownloadsModalOpen] = useState(false);
+  const [importMode, setImportMode] = useState<'single' | 'csv'>('single');
+  const [dlGameId, setDlGameId] = useState('');
+  const [dlPlatform, setDlPlatform] = useState<'ANDROID' | 'IOS'>('ANDROID');
+  const [dlDate, setDlDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [dlCount, setDlCount] = useState('');
+  const [dlSource, setDlSource] = useState<'MANUAL_IMPORT' | 'GOOGLE_PLAY_API' | 'APP_STORE_CONNECT_API'>('MANUAL_IMPORT');
+  const [dlNotes, setDlNotes] = useState('');
+  const [csvText, setCsvText] = useState('');
+  const [savingDownloads, setSavingDownloads] = useState(false);
+
   useEffect(() => {
     apiFetch<{ items: GameListItem[] }>('/games?limit=100')
-      .then((res) => setGamesList(res.items))
+      .then((res) => {
+        setGamesList(res.items);
+        if (res.items.length > 0) {
+          setDlGameId((prev) => prev || res.items[0].id);
+        }
+      })
       .catch(() => undefined);
   }, []);
 
@@ -93,52 +138,176 @@ export default function AnalyticsPage() {
     setLoading(true);
     setError(null);
     try {
-      const baseQs = new URLSearchParams({ preset });
+      const qs = new URLSearchParams({ preset });
       if (preset === 'custom') {
-        baseQs.set('from', new Date(`${customFrom}T00:00:00+05:30`).toISOString());
-        baseQs.set('to', new Date(`${customTo}T23:59:59+05:30`).toISOString());
+        qs.set('from', new Date(`${customFrom}T00:00:00+05:30`).toISOString());
+        qs.set('to', new Date(`${customTo}T23:59:59+05:30`).toISOString());
       }
-      const scopedQs = new URLSearchParams(baseQs);
-      if (gameId) scopedQs.set('gameId', gameId);
+      if (gameId) qs.set('gameId', gameId);
+      if (platform) qs.set('platform', platform);
 
-      const [gRes, cRes, dRes] = await Promise.all([
-        apiFetch<{ items: GameAnalyticsRow[] }>(`/analytics/games?${baseQs.toString()}`),
-        apiFetch<{ items: CampaignAnalyticsRow[] }>(
-          `/analytics/campaigns?${scopedQs.toString()}&limit=25`,
-        ),
-        apiFetch<DeliveryAnalyticsResponse>(`/analytics/deliveries?${scopedQs.toString()}`),
+      const [pRes, cRes] = await Promise.all([
+        apiFetch<PublisherAnalyticsResponse>(`/analytics/publisher?${qs.toString()}`),
+        apiFetch<{ items: CampaignAnalyticsRow[] }>(`/analytics/campaigns?${qs.toString()}&limit=25`),
       ]);
-      setGameStats(gRes.items);
+      setPub(pRes);
       setCampaignStats(cRes.items);
-      setDeliveryStats(dRes);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load analytics.');
     } finally {
       setLoading(false);
     }
-  }, [preset, customFrom, customTo, gameId]);
+  }, [preset, customFrom, customTo, gameId, platform]);
 
   useEffect(() => {
     void loadAnalytics();
   }, [loadAnalytics]);
 
+  const parsedCsvEntries = useMemo(() => {
+    if (!csvText.trim()) return { rows: [], error: null as string | null };
+    const lines = csvText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const rows: Array<{
+      packageId: string;
+      platform: 'ANDROID' | 'IOS';
+      reportDate: string;
+      downloads: number;
+      source: 'MANUAL_IMPORT';
+    }> = [];
+
+    for (let i = 0; i < lines.length; i++) {
+      const parts = lines[i].split(',').map((p) => p.trim());
+      if (i === 0 && parts[0]?.toLowerCase().includes('package')) continue;
+      if (parts.length < 4) {
+        return {
+          rows: [],
+          error: `Line ${i + 1}: Expected "packageId,ANDROID|IOS,YYYY-MM-DD,downloads".`,
+        };
+      }
+      const [pkg, rawPlat, reportDate, rawCount] = parts;
+      const plat = rawPlat.toUpperCase();
+      if (plat !== 'ANDROID' && plat !== 'IOS') {
+        return { rows: [], error: `Line ${i + 1}: Platform must be ANDROID or IOS.` };
+      }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(reportDate)) {
+        return { rows: [], error: `Line ${i + 1}: Date must be YYYY-MM-DD.` };
+      }
+      const downloads = Number(rawCount);
+      if (!Number.isInteger(downloads) || downloads < 0) {
+        return { rows: [], error: `Line ${i + 1}: Downloads must be a non-negative whole number.` };
+      }
+      rows.push({
+        packageId: pkg,
+        platform: plat,
+        reportDate,
+        downloads,
+        source: 'MANUAL_IMPORT',
+      });
+    }
+    return { rows, error: null as string | null };
+  }, [csvText]);
+
+  const handleSaveStoreDownloads = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingDownloads(true);
+    try {
+      if (importMode === 'single') {
+        const count = Number(dlCount);
+        if (!dlGameId || !Number.isInteger(count) || count < 0) {
+          pushToast({
+            type: 'error',
+            title: 'Invalid input',
+            message: 'Select a game and enter a valid non-negative download count.',
+          });
+          setSavingDownloads(false);
+          return;
+        }
+        await apiFetch('/analytics/store-downloads/import', {
+          method: 'POST',
+          body: {
+            entries: [
+              {
+                gameId: dlGameId,
+                platform: dlPlatform,
+                reportDate: dlDate,
+                downloads: count,
+                source: dlSource,
+                notes: dlNotes.trim() || undefined,
+              },
+            ],
+          },
+        });
+      } else {
+        if (parsedCsvEntries.error || parsedCsvEntries.rows.length === 0) {
+          pushToast({
+            type: 'error',
+            title: 'Check CSV format',
+            message: parsedCsvEntries.error || 'Paste at least one store download row.',
+          });
+          setSavingDownloads(false);
+          return;
+        }
+        await apiFetch('/analytics/store-downloads/import', {
+          method: 'POST',
+          body: { entries: parsedCsvEntries.rows },
+        });
+      }
+
+      setDownloadsModalOpen(false);
+      setDlCount('');
+      setDlNotes('');
+      setCsvText('');
+      pushToast({
+        type: 'success',
+        title: 'Store downloads recorded',
+        message: 'Publisher analytics updated with real store-reported downloads.',
+      });
+      await loadAnalytics();
+    } catch (err) {
+      pushToast({
+        type: 'error',
+        title: 'Import failed',
+        message: err instanceof ApiError ? err.message : 'Unable to save store download records.',
+      });
+    } finally {
+      setSavingDownloads(false);
+    }
+  };
+
+  const selectedGameName = useMemo(() => {
+    if (!gameId) return 'All games';
+    return gamesList.find((g) => g.id === gameId)?.name || 'Selected game';
+  }, [gameId, gamesList]);
+
+  const activePresetLabel = PRESETS.find((p) => p.key === preset)?.label || 'Last 30 Days';
+  const activePlatformLabel = PLATFORMS.find((p) => p.key === platform)?.label || 'Android + iOS';
+
   return (
     <div>
       <PageHeader
-        title="Analytics"
-        subtitle="Honest campaign-wise, game-wise, and date-wise notification metrics with explicit denominators."
+        title="Device & Notification Analytics"
+        subtitle={`${selectedGameName} · ${activePresetLabel} · ${activePlatformLabel} — Full journey from store downloads through confirmed clicks.`}
         breadcrumbs={[{ label: 'Overview', href: '/overview' }, { label: 'Analytics' }]}
+        actions={
+          canRecordDownloads ? (
+            <Button onClick={() => setDownloadsModalOpen(true)}>
+              <Plus className="h-4 w-4" /> Record Store Downloads
+            </Button>
+          ) : undefined
+        }
       />
 
-      {/* Filter Bar */}
+      {/* Unified Date + Platform + Game Filter Bar */}
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex flex-wrap items-center gap-1 rounded-full border border-[#ECEEF5] bg-white p-1.5 shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
+        <div className="inline-flex flex-wrap items-center gap-1 rounded-2xl border border-[#ECEEF5] bg-white p-1.5 shadow-[0_2px_10px_rgba(15,23,42,0.03)] sm:rounded-full">
           {PRESETS.map((p) => (
             <button
               key={p.key}
               type="button"
               onClick={() => setPreset(p.key)}
-              className={`rounded-full px-4 py-1.5 text-xs font-medium transition-all cursor-pointer ${
+              className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition-all cursor-pointer ${
                 preset === p.key
                   ? 'bg-[#111318] text-white shadow-xs'
                   : 'text-[#5D657A] hover:bg-[#F4F5FA] hover:text-[#0E1117]'
@@ -149,31 +318,55 @@ export default function AnalyticsPage() {
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2.5">
           {preset === 'custom' && (
-            <>
+            <div className="flex flex-wrap items-center gap-2 rounded-full border border-[#ECEEF5] bg-white px-3 py-1">
               <input
                 type="date"
+                aria-label="Start date"
                 value={customFrom}
                 onChange={(e) => setCustomFrom(e.target.value)}
-                className="h-9 rounded-full border border-[#E2E5F0] bg-white px-3 text-xs text-[#0E1117]"
+                className="h-8 rounded-full border border-[#E2E5F0] bg-[#FAFBFD] px-3 text-xs text-[#0E1117]"
               />
+              <span className="text-xs text-[#8E95A9]">to</span>
               <input
                 type="date"
+                aria-label="End date"
                 value={customTo}
                 onChange={(e) => setCustomTo(e.target.value)}
-                className="h-9 rounded-full border border-[#E2E5F0] bg-white px-3 text-xs text-[#0E1117]"
+                className="h-8 rounded-full border border-[#E2E5F0] bg-[#FAFBFD] px-3 text-xs text-[#0E1117]"
               />
-              <Button size="sm" onClick={() => void loadAnalytics()}>
+              <Button size="sm" onClick={() => void loadAnalytics()} disabled={!customFrom || !customTo}>
                 Apply
               </Button>
-            </>
+            </div>
           )}
+
+          {/* Platform Segmented Pill */}
+          <div className="inline-flex items-center gap-1 rounded-full border border-[#ECEEF5] bg-white p-1 shadow-[0_2px_8px_rgba(15,23,42,0.03)]">
+            {PLATFORMS.map((pl) => (
+              <button
+                key={pl.key || 'all'}
+                type="button"
+                onClick={() => setPlatform(pl.key)}
+                className={`rounded-full px-3 py-1.5 text-xs font-medium transition-all cursor-pointer ${
+                  platform === pl.key
+                    ? 'bg-[#EEF0FF] font-semibold text-[#4F46E5]'
+                    : 'text-[#5D657A] hover:text-[#0E1117]'
+                }`}
+              >
+                {pl.label}
+              </button>
+            ))}
+          </div>
+
           <select
+            id="analytics-game-filter"
+            name="analyticsGameId"
             aria-label="Filter analytics by game"
             value={gameId}
             onChange={(e) => setGameId(e.target.value)}
-            className="h-10 rounded-full border border-[#ECEEF5] bg-white px-4 text-xs font-medium text-[#0E1117] shadow-[0_2px_8px_rgba(15,23,42,0.03)] focus:border-[#8B92F6]"
+            className="h-10 rounded-full border border-[#ECEEF5] bg-white pr-8 pl-4 text-xs font-medium text-[#0E1117] shadow-[0_2px_8px_rgba(15,23,42,0.03)] focus:border-[#8B92F6]"
           >
             <option value="">All Games</option>
             {gamesList.map((g) => (
@@ -185,38 +378,427 @@ export default function AnalyticsPage() {
         </div>
       </div>
 
-      {/* Transparent Denominator Banner */}
+      {/* Honest Funnel Separation Notice */}
       <div className="mb-6 flex items-start gap-3 rounded-[22px] border border-[#DCE0FE] bg-[#F6F7FF] p-4 text-xs text-[#5D657A]">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#4F46E5]" />
         <div className="space-y-1">
-          <p className="font-semibold text-[#0E1117]">Transparent Engagement Definitions</p>
+          <p className="font-semibold text-[#0E1117]">Separate, Honest Publisher Metrics</p>
           <p className="leading-relaxed">
-            <strong className="text-[#0E1117]">Accepted by Firebase</strong> counts messages accepted
-            by Google servers (not guaranteed handset delivery).{' '}
-            <strong className="text-[#0E1117]">Acceptance Rate</strong> = Accepted ÷ Submitted.{' '}
-            <strong className="text-[#0E1117]">Open Rate (vs Accepted)</strong> = Confirmed Opens ÷
-            Accepted. <strong className="text-[#0E1117]">Open Rate (vs Displayed)</strong> =
-            Confirmed Opens ÷ Confirmed Displays.
+            <strong className="text-[#0E1117]">Store Downloads</strong> come strictly from Google Play
+            / App Store reports (shown as <strong>—</strong> when not yet imported).{' '}
+            <strong className="text-[#0E1117]">Registered Devices</strong>,{' '}
+            <strong className="text-[#0E1117]">Notification Allowed</strong>, and{' '}
+            <strong className="text-[#0E1117]">Eligible Devices</strong> are tracked separately.{' '}
+            <strong className="text-[#0E1117]">Accepted by Firebase</strong> does not guarantee phone
+            delivery—<strong className="text-[#0E1117]">Received</strong>,{' '}
+            <strong className="text-[#0E1117]">Displayed</strong>, and{' '}
+            <strong className="text-[#0E1117]">Clicked</strong> are counted strictly from app events.
           </p>
         </div>
       </div>
 
-      {loading ? (
-        <TableSkeleton rows={8} cols={6} />
-      ) : error ? (
-        <ErrorState message={error} onRetry={() => void loadAnalytics()} />
+      {loading && !pub ? (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <div
+                key={i}
+                className="h-36 animate-pulse rounded-[22px] border border-[#ECEEF5] bg-white"
+              />
+            ))}
+          </div>
+          <TableSkeleton rows={7} cols={6} />
+        </div>
+      ) : error || !pub ? (
+        <ErrorState message={error || 'Unable to load analytics.'} onRetry={() => void loadAnalytics()} />
       ) : (
         <div className="space-y-6">
-          {/* Date-Wise Trend & Error Breakdown */}
+          {/* ================================================================ */}
+          {/* SECTION 1: DOWNLOADS & INSTALLATIONS JOURNEY (4 HERO CARDS)      */}
+          {/* ================================================================ */}
+          <section aria-label="Downloads and Installations">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              {/* 1. Store Downloads */}
+              <div className="flex flex-col justify-between rounded-[24px] border border-[#ECEEF5] bg-white p-5 shadow-[0_2px_14px_rgba(15,23,42,0.03)]">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-[13px] font-medium text-[#5D657A]">
+                    <Download className="h-4 w-4 text-[#6366F1]" />
+                    <span>Downloads</span>
+                  </div>
+                  {canRecordDownloads && (
+                    <button
+                      type="button"
+                      onClick={() => setDownloadsModalOpen(true)}
+                      className="rounded-full bg-[#EEF0FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#4F46E5] transition-colors hover:bg-[#DCE0FE] cursor-pointer"
+                    >
+                      {pub.storeDownloads.hasStoreData ? 'Import' : '+ Connect'}
+                    </button>
+                  )}
+                </div>
+                <div className="mt-4">
+                  <div className="font-display text-[34px] leading-none font-semibold tracking-tight text-[#0E1117] tabular-nums">
+                    {formatOptionalCount(pub.storeDownloads.totalDownloads)}
+                  </div>
+                  <p className="mt-2 text-xs text-[#8E95A9]">
+                    {pub.storeDownloads.hasStoreData
+                      ? `Play: ${formatOptionalCount(pub.storeDownloads.androidDownloads)} · App Store: ${formatOptionalCount(pub.storeDownloads.iosDownloads)}`
+                      : 'Store-reported downloads (Play / App Store)'}
+                  </p>
+                </div>
+              </div>
+
+              {/* 2. Registered Devices */}
+              <Link
+                href={`/devices${gameId ? `?gameId=${gameId}` : ''}`}
+                className="group flex flex-col justify-between rounded-[24px] border border-[#ECEEF5] bg-white p-5 shadow-[0_2px_14px_rgba(15,23,42,0.03)] transition-all hover:-translate-y-0.5 hover:border-[#D7DCF4]"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-[13px] font-medium text-[#5D657A]">
+                    <Smartphone className="h-4 w-4 text-[#0E1117]" />
+                    <span>Registered</span>
+                  </div>
+                  <ArrowUpRight className="h-4 w-4 text-[#8E95A9] transition-colors group-hover:text-[#0E1117]" />
+                </div>
+                <div className="mt-4">
+                  <div className="font-display text-[34px] leading-none font-semibold tracking-tight text-[#0E1117] tabular-nums">
+                    {formatNumber(pub.devices.totalRegistered)}
+                  </div>
+                  <p className="mt-2 text-xs text-[#8E95A9]">
+                    Android: {formatNumber(pub.devices.androidRegistered)} · iOS:{' '}
+                    {formatNumber(pub.devices.iosRegistered)} (+
+                    {formatNumber(pub.devices.registeredInRange)} in range)
+                  </p>
+                </div>
+              </Link>
+
+              {/* 3. Notification Allowed */}
+              <Link
+                href={`/devices?permissionStatus=GRANTED${gameId ? `&gameId=${gameId}` : ''}${platform ? `&platform=${platform}` : ''}`}
+                className="group flex flex-col justify-between rounded-[24px] border border-[#ECEEF5] bg-white p-5 shadow-[0_2px_14px_rgba(15,23,42,0.03)] transition-all hover:-translate-y-0.5 hover:border-[#D3F4E0]"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-[13px] font-medium text-[#5D657A]">
+                    <Bell className="h-4 w-4 text-[#16A34A]" />
+                    <span>Allowed</span>
+                  </div>
+                  <span className="rounded-full bg-[#EDFBF3] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#15803D]">
+                    {formatPercent(pub.devices.permissions.optInRatePct)}
+                  </span>
+                </div>
+                <div className="mt-4">
+                  <div className="font-display text-[34px] leading-none font-semibold tracking-tight text-[#0E1117] tabular-nums">
+                    {formatNumber(pub.devices.permissions.granted)}
+                  </div>
+                  <p className="mt-2 text-xs text-[#8E95A9]">
+                    Notification permission granted · Denied:{' '}
+                    {formatNumber(pub.devices.permissions.denied)}
+                  </p>
+                </div>
+              </Link>
+
+              {/* 4. Eligible Devices */}
+              <Link
+                href={`/devices?status=ACTIVE${gameId ? `&gameId=${gameId}` : ''}${platform ? `&platform=${platform}` : ''}`}
+                className="group flex flex-col justify-between rounded-[24px] border border-[#ECEEF5] bg-white p-5 shadow-[0_2px_14px_rgba(15,23,42,0.03)] transition-all hover:-translate-y-0.5 hover:border-[#D7DCF4]"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-[13px] font-medium text-[#5D657A]">
+                    <ShieldCheck className="h-4 w-4 text-[#4F46E5]" />
+                    <span>Eligible</span>
+                  </div>
+                  <span className="rounded-full bg-[#EEF0FF] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#4F46E5]">
+                    {formatPercent(pub.notifications.rates.eligibleVsRegisteredPct)}
+                  </span>
+                </div>
+                <div className="mt-4">
+                  <div className="font-display text-[34px] leading-none font-semibold tracking-tight text-[#0E1117] tabular-nums">
+                    {formatNumber(pub.devices.eligibleDevices)}
+                  </div>
+                  <p className="mt-2 text-xs text-[#8E95A9]">
+                    Valid, active &amp; targetable · Active (30d):{' '}
+                    {formatNumber(pub.devices.activeDevices)}
+                  </p>
+                </div>
+              </Link>
+            </div>
+
+            {/* Compact Secondary Metric Strip (Active / Denied / Provisional / Failed) */}
+            <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <div className="flex items-center justify-between rounded-[18px] border border-[#ECEEF5] bg-white px-4 py-3">
+                <span className="flex items-center gap-2 text-xs font-medium text-[#5D657A]">
+                  <Activity className="h-3.5 w-3.5 text-[#4F46E5]" /> Active Devices (30d)
+                </span>
+                <span className="font-mono text-sm font-bold text-[#0E1117] tabular-nums">
+                  {formatNumber(pub.devices.activeDevices)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between rounded-[18px] border border-[#ECEEF5] bg-white px-4 py-3">
+                <span className="flex items-center gap-2 text-xs font-medium text-[#5D657A]">
+                  <BellOff className="h-3.5 w-3.5 text-[#DC2626]" /> Notification Denied
+                </span>
+                <span className="font-mono text-sm font-bold text-[#DC2626] tabular-nums">
+                  {formatNumber(pub.devices.permissions.denied)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between rounded-[18px] border border-[#ECEEF5] bg-white px-4 py-3">
+                <span className="flex items-center gap-2 text-xs font-medium text-[#5D657A]">
+                  <CheckCircle2 className="h-3.5 w-3.5 text-[#15803D]" /> Valid Tokens
+                </span>
+                <span className="font-mono text-sm font-bold text-[#15803D] tabular-nums">
+                  {formatNumber(pub.devices.tokenHealth.valid)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between rounded-[18px] border border-[#ECEEF5] bg-white px-4 py-3">
+                <span className="flex items-center gap-2 text-xs font-medium text-[#5D657A]">
+                  <AlertTriangle className="h-3.5 w-3.5 text-[#B45309]" /> Failed Sends
+                </span>
+                <span className="font-mono text-sm font-bold text-[#B91C1C] tabular-nums">
+                  {formatNumber(pub.notifications.failed)}
+                </span>
+              </div>
+            </div>
+          </section>
+
+          {/* ================================================================ */}
+          {/* SECTION 2: DEVICE PERMISSION ANALYTICS & DELIVERY FUNNEL         */}
+          {/* ================================================================ */}
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+            {/* Left: Device Permission Analytics */}
+            <Card className="lg:col-span-5">
+              <div className="mb-4 flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-display text-base font-bold text-[#0E1117]">
+                    Device Permission Analytics
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[#8E95A9]">
+                    Breakdown of OS notification permissions across registered installations.
+                  </p>
+                </div>
+                <Link
+                  href="/devices"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#ECEEF5] bg-[#FAFBFD] px-3 py-1 text-xs font-medium text-[#0E1117] transition-colors hover:border-[#111318] hover:bg-[#111318] hover:text-white"
+                >
+                  Devices <ArrowUpRight className="h-3 w-3" />
+                </Link>
+              </div>
+
+              <div className="space-y-3.5">
+                {[
+                  {
+                    key: 'GRANTED',
+                    label: 'Allowed (Granted)',
+                    count: pub.devices.permissions.granted,
+                    barColor: 'bg-[#22C55E]',
+                    badgeCls: 'bg-[#EDFBF3] text-[#15803D]',
+                  },
+                  {
+                    key: 'PROVISIONAL',
+                    label: 'Provisional (iOS Quiet)',
+                    count: pub.devices.permissions.provisional,
+                    barColor: 'bg-[#7C83F7]',
+                    badgeCls: 'bg-[#EEF0FF] text-[#4F46E5]',
+                  },
+                  {
+                    key: 'DENIED',
+                    label: 'Denied',
+                    count: pub.devices.permissions.denied,
+                    barColor: 'bg-[#F08080]',
+                    badgeCls: 'bg-[#FEF2F2] text-[#B91C1C]',
+                  },
+                  {
+                    key: 'NOT_DETERMINED',
+                    label: 'Not Asked Yet',
+                    count: pub.devices.permissions.notDetermined,
+                    barColor: 'bg-[#F5B971]',
+                    badgeCls: 'bg-[#FFF8EB] text-[#B45309]',
+                  },
+                  {
+                    key: 'UNKNOWN',
+                    label: 'Unknown',
+                    count: pub.devices.permissions.unknown,
+                    barColor: 'bg-[#CBD1E6]',
+                    badgeCls: 'bg-[#F4F5FA] text-[#5D657A]',
+                  },
+                ].map((row) => {
+                  const share =
+                    pub.devices.totalRegistered > 0
+                      ? (row.count / pub.devices.totalRegistered) * 100
+                      : null;
+                  return (
+                    <Link
+                      key={row.key}
+                      href={`/devices?permissionStatus=${row.key}${gameId ? `&gameId=${gameId}` : ''}${platform ? `&platform=${platform}` : ''}`}
+                      className="group block rounded-[16px] border border-transparent p-2 transition-colors hover:border-[#ECEEF5] hover:bg-[#FAFBFD]"
+                    >
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-semibold text-[#0E1117] group-hover:text-[#4F46E5]">
+                          {row.label}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono font-semibold text-[#0E1117] tabular-nums">
+                            {formatNumber(row.count)}
+                          </span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 font-mono text-[10.5px] font-semibold tabular-nums ${row.badgeCls}`}
+                          >
+                            {formatPercent(share)}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="ess-hatched-track mt-2 h-2 w-full overflow-hidden rounded-full">
+                        <div
+                          className={`h-full rounded-full transition-all duration-500 ${row.barColor}`}
+                          style={{
+                            width: `${pctBarWidth(row.count, pub.devices.totalRegistered)}%`,
+                          }}
+                        />
+                      </div>
+                    </Link>
+                  );
+                })}
+              </div>
+
+              {/* Token Health Footer */}
+              <div className="mt-5 grid grid-cols-4 gap-2 border-t border-[#F1F3F9] pt-4 text-center">
+                <div className="rounded-2xl bg-[#FAFBFD] p-2.5">
+                  <p className="font-mono text-sm font-bold text-[#15803D] tabular-nums">
+                    {formatNumber(pub.devices.tokenHealth.valid)}
+                  </p>
+                  <p className="mt-0.5 text-[10.5px] text-[#8E95A9]">Valid</p>
+                </div>
+                <div className="rounded-2xl bg-[#FAFBFD] p-2.5">
+                  <p className="font-mono text-sm font-bold text-[#B45309] tabular-nums">
+                    {formatNumber(pub.devices.tokenHealth.stale)}
+                  </p>
+                  <p className="mt-0.5 text-[10.5px] text-[#8E95A9]">Stale</p>
+                </div>
+                <div className="rounded-2xl bg-[#FAFBFD] p-2.5">
+                  <p className="font-mono text-sm font-bold text-[#DC2626] tabular-nums">
+                    {formatNumber(pub.devices.tokenHealth.invalid)}
+                  </p>
+                  <p className="mt-0.5 text-[10.5px] text-[#8E95A9]">Invalid</p>
+                </div>
+                <div className="rounded-2xl bg-[#FAFBFD] p-2.5">
+                  <p className="font-mono text-sm font-bold text-[#5D657A] tabular-nums">
+                    {formatNumber(pub.devices.tokenHealth.unregistered)}
+                  </p>
+                  <p className="mt-0.5 text-[10.5px] text-[#8E95A9]">Unreg.</p>
+                </div>
+              </div>
+            </Card>
+
+            {/* Right: Notification Delivery Funnel */}
+            <Card className="lg:col-span-7">
+              <div className="mb-4 flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-display text-base font-bold text-[#0E1117]">
+                    Notification Delivery Funnel
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[#8E95A9]">
+                    End-to-end messaging performance in selected date range, platform, and game scope.
+                  </p>
+                </div>
+                <span className="rounded-full bg-[#F4F5FA] px-3 py-1 text-[11px] font-medium text-[#5D657A]">
+                  {activePresetLabel}
+                </span>
+              </div>
+
+              <div className="space-y-3.5">
+                {[
+                  {
+                    label: 'Notifications Submitted',
+                    hint: 'Dispatched from backend to Firebase',
+                    value: pub.notifications.submitted,
+                    denominator: Math.max(pub.notifications.submitted, 1),
+                    rateLabel: pub.notifications.submitted > 0 ? '100%' : '—',
+                    barColor: 'bg-[#111318]',
+                  },
+                  {
+                    label: 'Accepted by Firebase',
+                    hint: 'Server accepted (not handset confirmed)',
+                    value: pub.notifications.fcmAccepted,
+                    denominator: Math.max(pub.notifications.submitted, 1),
+                    rateLabel: `${formatPercent(pub.notifications.rates.fcmAcceptanceRatePct)} of sent`,
+                    barColor: 'bg-[#7C83F7]',
+                  },
+                  {
+                    label: 'Received by Devices',
+                    hint: 'App-confirmed device receipt event',
+                    value: pub.notifications.received,
+                    denominator: Math.max(pub.notifications.submitted, 1),
+                    rateLabel: `${formatPercent(pub.notifications.rates.receivedVsAcceptedPct)} of accepted`,
+                    barColor: 'bg-[#60A5FA]',
+                  },
+                  {
+                    label: 'Displayed on Devices',
+                    hint: 'App-confirmed system tray display',
+                    value: pub.notifications.displayed,
+                    denominator: Math.max(pub.notifications.submitted, 1),
+                    rateLabel: `${formatPercent(pub.notifications.rates.displayedVsAcceptedPct)} of accepted`,
+                    barColor: 'bg-[#38BDF8]',
+                  },
+                  {
+                    label: 'Clicked / Opened',
+                    hint: `${formatNumber(pub.notifications.opened)} opens · ${formatNumber(pub.notifications.actionClicked)} action clicks`,
+                    value: pub.notifications.clicked,
+                    denominator: Math.max(pub.notifications.submitted, 1),
+                    rateLabel: `${formatPercent(pub.notifications.rates.clickRateVsAcceptedPct)} of accepted`,
+                    barColor: 'bg-[#16A34A]',
+                  },
+                  {
+                    label: 'Failed Attempts',
+                    hint: `${formatNumber(pub.notifications.failedTransient)} retryable · ${formatNumber(pub.notifications.failedPermanent)} permanent`,
+                    value: pub.notifications.failed,
+                    denominator: Math.max(pub.notifications.submitted, 1),
+                    rateLabel:
+                      pub.notifications.submitted > 0
+                        ? formatPercent((pub.notifications.failed / pub.notifications.submitted) * 100)
+                        : '—',
+                    barColor: 'bg-[#F08080]',
+                  },
+                ].map((stage) => (
+                  <div
+                    key={stage.label}
+                    className="rounded-[18px] border border-[#ECEEF5] bg-[#FAFBFD] px-4 py-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="text-xs font-semibold text-[#0E1117]">{stage.label}</span>
+                        <span className="ml-2 text-[11px] text-[#8E95A9]">{stage.hint}</span>
+                      </div>
+                      <div className="flex items-center gap-2.5">
+                        <span className="font-mono text-sm font-bold text-[#0E1117] tabular-nums">
+                          {formatNumber(stage.value)}
+                        </span>
+                        <span className="rounded-full bg-white px-2.5 py-0.5 font-mono text-[10.5px] font-medium text-[#5D657A] ring-1 ring-[#ECEEF5] tabular-nums">
+                          {stage.rateLabel}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="ess-hatched-track mt-2.5 h-2 w-full overflow-hidden rounded-full">
+                      <div
+                        className={`h-full rounded-full transition-all duration-500 ${stage.barColor}`}
+                        style={{ width: `${pctBarWidth(stage.value, stage.denominator)}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          </div>
+
+          {/* ================================================================ */}
+          {/* SECTION 3: DATE-WISE TREND & FAILURE DIAGNOSTICS                 */}
+          {/* ================================================================ */}
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
             <Card className="lg:col-span-8">
               <h2 className="font-display text-base font-bold text-[#0E1117]">
-                Date-Wise Delivery &amp; Opens (IST)
+                Date-Wise Delivery &amp; Clicks (IST)
               </h2>
               <p className="mt-0.5 mb-5 text-xs text-[#8E95A9]">
-                Daily counts across submitted, Firebase accepted, failed, displayed, and opened events.
+                Daily counts across Firebase accepted, failed, displayed, and clicked events.
               </p>
-              {!deliveryStats || deliveryStats.dailySeries.length === 0 ? (
+              {pub.dailySeries.length === 0 ? (
                 <EmptyState
                   icon={<BarChart3 className="h-5 w-5" />}
                   title="No date-wise events yet"
@@ -226,7 +808,7 @@ export default function AnalyticsPage() {
                 <div className="h-72 w-full">
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart
-                      data={deliveryStats.dailySeries}
+                      data={pub.dailySeries}
                       margin={{ top: 8, right: 8, left: -12, bottom: 0 }}
                     >
                       <CartesianGrid strokeDasharray="3 3" stroke="#ECEEF5" vertical={false} />
@@ -260,7 +842,7 @@ export default function AnalyticsPage() {
                       />
                       <Bar dataKey="failed" name="Failed" fill="#F08080" radius={[6, 6, 0, 0]} />
                       <Bar dataKey="displayed" name="Displayed" fill="#38BDF8" radius={[6, 6, 0, 0]} />
-                      <Bar dataKey="opened" name="Opened" fill="#16A34A" radius={[6, 6, 0, 0]} />
+                      <Bar dataKey="clicked" name="Clicked / Opened" fill="#16A34A" radius={[6, 6, 0, 0]} />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
@@ -272,13 +854,13 @@ export default function AnalyticsPage() {
               <p className="mt-0.5 mb-4 text-xs text-[#8E95A9]">
                 Grouped Firebase send failure reasons in selected date range.
               </p>
-              {!deliveryStats || deliveryStats.errorBreakdown.length === 0 ? (
+              {pub.errorBreakdown.length === 0 ? (
                 <div className="rounded-[18px] border border-dashed border-[#DDE1EE] bg-[#FAFBFD] p-8 text-center text-xs text-[#8E95A9]">
                   Zero failed sends recorded in this range.
                 </div>
               ) : (
                 <div className="space-y-2.5">
-                  {deliveryStats.errorBreakdown.map((errRow) => (
+                  {pub.errorBreakdown.map((errRow) => (
                     <div
                       key={`${errRow.errorCode}-${errRow.status}`}
                       className="flex items-center justify-between rounded-[18px] border border-[#ECEEF5] bg-[#FAFBFD] p-3.5 text-xs"
@@ -301,32 +883,145 @@ export default function AnalyticsPage() {
             </Card>
           </div>
 
-          {/* Game-Wise Statistics */}
+          {/* ================================================================ */}
+          {/* SECTION 4: CLICK & OPEN ANALYTICS                                */}
+          {/* ================================================================ */}
           <Card padding="p-0" className="overflow-hidden">
-            <div className="border-b border-[#F1F3F9] px-6 py-5">
-              <h2 className="font-display text-base font-bold text-[#0E1117]">
-                Game-Wise Statistics
-              </h2>
-              <p className="mt-0.5 text-xs text-[#8E95A9]">
-                Active device base, Firebase acceptance, failures, and app-confirmed opens per title.
-              </p>
+            <div className="flex flex-col justify-between gap-3 border-b border-[#F1F3F9] px-6 py-5 lg:flex-row lg:items-center">
+              <div className="flex items-start gap-3">
+                <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#EDFBF3] text-[#15803D]">
+                  <MousePointerClick className="h-4 w-4" />
+                </span>
+                <div>
+                  <h2 className="font-display text-base font-bold text-[#0E1117]">
+                    Click &amp; Open Analytics
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[#8E95A9]">
+                    Confirmed player taps recording campaign, game, device installation, notification ID, and timestamp.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="rounded-full bg-[#EDFBF3] px-3 py-1 font-mono font-semibold text-[#15803D]">
+                  Clicked: {formatNumber(pub.notifications.clicked)}
+                </span>
+                <span className="rounded-full bg-[#F4F5FA] px-3 py-1 font-mono font-medium text-[#5D657A]">
+                  CTR vs Accepted: {formatPercent(pub.notifications.rates.clickRateVsAcceptedPct)}
+                </span>
+                <span className="rounded-full bg-[#F4F5FA] px-3 py-1 font-mono font-medium text-[#5D657A]">
+                  CTR vs Displayed: {formatPercent(pub.notifications.rates.clickRateVsDisplayedPct)}
+                </span>
+              </div>
+            </div>
+
+            {pub.recentClicks.length === 0 ? (
+              <div className="p-8 text-center text-xs text-[#8E95A9]">
+                No confirmed notification click or open events recorded in this date range yet.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="border-b border-[#F1F3F9] bg-[#FAFBFD] text-[11.5px] font-medium text-[#8E95A9]">
+                    <tr>
+                      <th className="px-6 py-3.5">Campaign</th>
+                      <th className="px-4 py-3.5">Game</th>
+                      <th className="px-4 py-3.5">Device &amp; Platform</th>
+                      <th className="px-4 py-3.5">Event</th>
+                      <th className="px-4 py-3.5">Notification ID</th>
+                      <th className="px-6 py-3.5 text-right">Clicked At (IST)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#F1F3F9]">
+                    {pub.recentClicks.map((clk) => (
+                      <tr key={clk.id} className="transition-colors hover:bg-[#F8F9FC]">
+                        <td className="px-6 py-3.5">
+                          <Link
+                            href={`/campaigns/${clk.campaignId}`}
+                            className="font-semibold text-[#0E1117] hover:text-[#4F46E5]"
+                          >
+                            {clk.campaignName}
+                          </Link>
+                          <p className="mt-0.5 max-w-xs truncate text-xs text-[#8E95A9]">
+                            {clk.notificationTitle}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3.5 text-xs font-medium text-[#0E1117]">
+                          {clk.gameName}
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                clk.platform === 'IOS'
+                                  ? 'bg-[#111318] text-white'
+                                  : 'bg-[#EDFBF3] text-[#15803D]'
+                              }`}
+                            >
+                              {clk.platform === 'IOS' ? 'iOS' : 'Android'}
+                            </span>
+                            <span className="text-xs text-[#5D657A]">
+                              {clk.deviceModel || clk.fcmTokenMasked}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <StatusBadge
+                            status="COMPLETED"
+                            label={humanStatusLabel(clk.eventType)}
+                          />
+                        </td>
+                        <td className="px-4 py-3.5 font-mono text-[11px] text-[#8E95A9]">
+                          {clk.notificationId ? `${clk.notificationId.slice(0, 20)}…` : '—'}
+                        </td>
+                        <td className="px-6 py-3.5 text-right font-mono text-xs whitespace-nowrap text-[#5D657A] tabular-nums">
+                          {formatIstDateTime(clk.occurredAtUtc)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
+
+          {/* ================================================================ */}
+          {/* SECTION 5: GAME-WISE PERFORMANCE TABLE                           */}
+          {/* ================================================================ */}
+          <Card padding="p-0" className="overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F1F3F9] px-6 py-5">
+              <div>
+                <h2 className="font-display text-base font-bold text-[#0E1117]">
+                  Game-Wise Performance
+                </h2>
+                <p className="mt-0.5 text-xs text-[#8E95A9]">
+                  Store downloads, registered installations, permissions, eligibility, and notification clicks per title.
+                </p>
+              </div>
+              {canRecordDownloads && (
+                <Button variant="secondary" size="sm" onClick={() => setDownloadsModalOpen(true)}>
+                  <Upload className="h-3.5 w-3.5" /> Import Store Downloads
+                </Button>
+              )}
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-[#F1F3F9] bg-[#FAFBFD] text-[11.5px] font-medium text-[#8E95A9]">
                   <tr>
                     <th className="px-6 py-3.5">Game</th>
-                    <th className="px-4 py-3.5 text-right">Active Devices</th>
-                    <th className="px-4 py-3.5 text-right">Submitted</th>
-                    <th className="px-4 py-3.5 text-right">Accepted</th>
-                    <th className="px-4 py-3.5 text-right">Failed</th>
-                    <th className="px-4 py-3.5 text-right">Displayed / Opened</th>
-                    <th className="px-4 py-3.5 text-right">Open Rate</th>
+                    <th className="px-3 py-3.5 text-right">Downloads</th>
+                    <th className="px-3 py-3.5 text-right">Registered</th>
+                    <th className="px-3 py-3.5 text-right">Active (30d)</th>
+                    <th className="px-3 py-3.5 text-right">Allowed / Denied</th>
+                    <th className="px-3 py-3.5 text-right">Eligible</th>
+                    <th className="px-3 py-3.5 text-right">Sent / Accepted</th>
+                    <th className="px-3 py-3.5 text-right">Displayed</th>
+                    <th className="px-3 py-3.5 text-right">Clicked</th>
+                    <th className="px-3 py-3.5 text-right">Click Rate</th>
                     <th className="px-6 py-3.5 text-right" aria-label="Open" />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#F1F3F9]">
-                  {gameStats.map((row) => (
+                  {pub.perGame.map((row) => (
                     <tr key={row.id} className="group transition-colors hover:bg-[#F8F9FC]">
                       <td className="px-6 py-3.5">
                         <Link
@@ -335,25 +1030,55 @@ export default function AnalyticsPage() {
                         >
                           {row.name}
                         </Link>
-                        <p className="mt-0.5 font-mono text-[11px] text-[#8E95A9]">{row.packageId}</p>
+                        <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[#8E95A9]">
+                          <span className="font-mono">{row.packageId}</span>
+                          {row.iosRegistered > 0 && (
+                            <span className="rounded-full bg-[#111318] px-1.5 py-0.5 text-[9.5px] font-semibold text-white">
+                              iOS {formatNumber(row.iosRegistered)}
+                            </span>
+                          )}
+                        </div>
                       </td>
-                      <td className="px-4 py-3.5 text-right font-mono text-xs tabular-nums text-[#0E1117]">
-                        {formatNumber(row.activeValidTokens)}
+                      <td className="px-3 py-3.5 text-right font-mono text-xs font-semibold text-[#4F46E5] tabular-nums">
+                        {formatOptionalCount(row.storeDownloads)}
                       </td>
-                      <td className="px-4 py-3.5 text-right font-mono text-xs tabular-nums text-[#5D657A]">
-                        {formatNumber(row.messagesSubmitted)}
+                      <td className="px-3 py-3.5 text-right font-mono text-xs font-semibold text-[#0E1117] tabular-nums">
+                        {formatNumber(row.totalRegistered)}
                       </td>
-                      <td className="px-4 py-3.5 text-right font-mono text-xs font-semibold text-[#15803D] tabular-nums">
-                        {formatNumber(row.fcmAccepted)}
+                      <td className="px-3 py-3.5 text-right font-mono text-xs text-[#5D657A] tabular-nums">
+                        {formatNumber(row.activeDevices)}
                       </td>
-                      <td className="px-4 py-3.5 text-right font-mono text-xs text-[#DC2626] tabular-nums">
-                        {formatNumber(row.failedSends)}
+                      <td className="px-3 py-3.5 text-right font-mono text-xs whitespace-nowrap tabular-nums">
+                        <span className="font-semibold text-[#15803D]">
+                          {formatNumber(row.permissions.granted)}
+                        </span>
+                        <span className="mx-1 text-[#CBD1E0]">/</span>
+                        <span
+                          className={
+                            row.permissions.denied > 0 ? 'font-semibold text-[#DC2626]' : 'text-[#8E95A9]'
+                          }
+                        >
+                          {formatNumber(row.permissions.denied)}
+                        </span>
                       </td>
-                      <td className="px-4 py-3.5 text-right font-mono text-xs tabular-nums text-[#5D657A]">
-                        {formatNumber(row.notificationsDisplayed)} / {formatNumber(row.notificationsOpened)}
+                      <td className="px-3 py-3.5 text-right font-mono text-xs font-semibold text-[#0E1117] tabular-nums">
+                        {formatNumber(row.eligibleDevices)}
                       </td>
-                      <td className="px-4 py-3.5 text-right font-mono text-xs font-semibold text-[#0E1117] tabular-nums">
-                        {formatPercent(row.rates.openRateVsFcmAcceptedPct)}
+                      <td className="px-3 py-3.5 text-right font-mono text-xs whitespace-nowrap tabular-nums">
+                        <span className="text-[#5D657A]">{formatNumber(row.messagesSubmitted)}</span>
+                        <span className="mx-1 text-[#CBD1E0]">/</span>
+                        <span className="font-semibold text-[#15803D]">
+                          {formatNumber(row.fcmAccepted)}
+                        </span>
+                      </td>
+                      <td className="px-3 py-3.5 text-right font-mono text-xs text-[#5D657A] tabular-nums">
+                        {formatNumber(row.displayed)}
+                      </td>
+                      <td className="px-3 py-3.5 text-right font-mono text-xs font-semibold text-[#15803D] tabular-nums">
+                        {formatNumber(row.clicked)}
+                      </td>
+                      <td className="px-3 py-3.5 text-right font-mono text-xs font-semibold text-[#0E1117] tabular-nums">
+                        {formatPercent(row.rates.clickRateVsAcceptedPct)}
                       </td>
                       <td className="px-6 py-3.5 text-right">
                         <Link href={`/games/${row.id}`} className="inline-flex">
@@ -367,7 +1092,7 @@ export default function AnalyticsPage() {
             </div>
           </Card>
 
-          {/* Campaign-Wise Statistics */}
+          {/* Campaign-Wise Performance */}
           <Card padding="p-0" className="overflow-hidden">
             <div className="border-b border-[#F1F3F9] px-6 py-5">
               <h2 className="font-display text-base font-bold text-[#0E1117]">
@@ -390,48 +1115,56 @@ export default function AnalyticsPage() {
                       <th className="px-4 py-3.5">Status</th>
                       <th className="px-4 py-3.5 text-right">Submitted</th>
                       <th className="px-4 py-3.5 text-right">Accepted (%)</th>
-                      <th className="px-4 py-3.5 text-right">Opened</th>
-                      <th className="px-4 py-3.5 text-right">Open / Accepted</th>
+                      <th className="px-4 py-3.5 text-right">Displayed</th>
+                      <th className="px-4 py-3.5 text-right">Clicked</th>
+                      <th className="px-4 py-3.5 text-right">Click / Accepted</th>
                       <th className="px-4 py-3.5 text-right">Date (IST)</th>
                       <th className="px-6 py-3.5 text-right" aria-label="Open" />
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#F1F3F9]">
-                    {campaignStats.map((c) => (
-                      <tr key={c.id} className="group transition-colors hover:bg-[#F8F9FC]">
-                        <td className="px-6 py-3.5">
-                          <Link
-                            href={`/campaigns/${c.id}`}
-                            className="font-semibold text-[#0E1117] transition-colors hover:text-[#4F46E5]"
-                          >
-                            {c.name}
-                          </Link>
-                        </td>
-                        <td className="px-4 py-3.5">
-                          <StatusBadge status={c.status} />
-                        </td>
-                        <td className="px-4 py-3.5 text-right font-mono text-xs tabular-nums text-[#5D657A]">
-                          {formatNumber(c.messagesSubmitted)}
-                        </td>
-                        <td className="px-4 py-3.5 text-right font-mono text-xs tabular-nums text-[#0E1117]">
-                          {formatNumber(c.fcmAccepted)} ({formatPercent(c.rates.fcmAcceptanceRatePct)})
-                        </td>
-                        <td className="px-4 py-3.5 text-right font-mono text-xs font-semibold text-[#15803D] tabular-nums">
-                          {formatNumber(c.notificationsOpened)}
-                        </td>
-                        <td className="px-4 py-3.5 text-right font-mono text-xs tabular-nums text-[#5D657A]">
-                          {formatPercent(c.rates.openRateVsFcmAcceptedPct)}
-                        </td>
-                        <td className="px-4 py-3.5 text-right font-mono text-xs text-[#8E95A9] tabular-nums">
-                          {formatIstDateTime(c.submittedAt || c.createdAt)}
-                        </td>
-                        <td className="px-6 py-3.5 text-right">
-                          <Link href={`/campaigns/${c.id}`} className="inline-flex">
-                            <CircleActionIcon className="h-7 w-7" />
-                          </Link>
-                        </td>
-                      </tr>
-                    ))}
+                    {campaignStats.map((c) => {
+                      const clicked =
+                        c.notificationsOpened + (c.notificationActionsClicked || 0);
+                      return (
+                        <tr key={c.id} className="group transition-colors hover:bg-[#F8F9FC]">
+                          <td className="px-6 py-3.5">
+                            <Link
+                              href={`/campaigns/${c.id}`}
+                              className="font-semibold text-[#0E1117] transition-colors hover:text-[#4F46E5]"
+                            >
+                              {c.name}
+                            </Link>
+                          </td>
+                          <td className="px-4 py-3.5">
+                            <StatusBadge status={c.status} />
+                          </td>
+                          <td className="px-4 py-3.5 text-right font-mono text-xs tabular-nums text-[#5D657A]">
+                            {formatNumber(c.messagesSubmitted)}
+                          </td>
+                          <td className="px-4 py-3.5 text-right font-mono text-xs tabular-nums text-[#0E1117]">
+                            {formatNumber(c.fcmAccepted)} ({formatPercent(c.rates.fcmAcceptanceRatePct)})
+                          </td>
+                          <td className="px-4 py-3.5 text-right font-mono text-xs tabular-nums text-[#5D657A]">
+                            {formatNumber(c.notificationsDisplayed)}
+                          </td>
+                          <td className="px-4 py-3.5 text-right font-mono text-xs font-semibold text-[#15803D] tabular-nums">
+                            {formatNumber(clicked)}
+                          </td>
+                          <td className="px-4 py-3.5 text-right font-mono text-xs tabular-nums text-[#5D657A]">
+                            {formatPercent(c.rates.openRateVsFcmAcceptedPct)}
+                          </td>
+                          <td className="px-4 py-3.5 text-right font-mono text-xs whitespace-nowrap text-[#8E95A9] tabular-nums">
+                            {formatIstDateTime(c.submittedAt || c.createdAt)}
+                          </td>
+                          <td className="px-6 py-3.5 text-right">
+                            <Link href={`/campaigns/${c.id}`} className="inline-flex">
+                              <CircleActionIcon className="h-7 w-7" />
+                            </Link>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -439,6 +1172,175 @@ export default function AnalyticsPage() {
           </Card>
         </div>
       )}
+
+      {/* Record / Import Store Downloads Modal */}
+      <Modal
+        open={downloadsModalOpen}
+        onClose={() => setDownloadsModalOpen(false)}
+        title="Record Store-Reported Downloads"
+        description="Log genuine daily download counts from Google Play Console or Apple App Store Connect. Existing dates update cleanly without duplicates."
+        maxWidth="max-w-xl"
+      >
+        <div className="mb-5 inline-flex rounded-full bg-[#F4F5FA] p-1">
+          <button
+            type="button"
+            onClick={() => setImportMode('single')}
+            className={`rounded-full px-4 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+              importMode === 'single' ? 'bg-white text-[#0E1117] shadow-xs' : 'text-[#5D657A]'
+            }`}
+          >
+            Quick Single Entry
+          </button>
+          <button
+            type="button"
+            onClick={() => setImportMode('csv')}
+            className={`rounded-full px-4 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+              importMode === 'csv' ? 'bg-white text-[#0E1117] shadow-xs' : 'text-[#5D657A]'
+            }`}
+          >
+            Bulk CSV Paste
+          </button>
+        </div>
+
+        <form onSubmit={(e) => void handleSaveStoreDownloads(e)} className="space-y-4">
+          {importMode === 'single' ? (
+            <>
+              <div>
+                <label htmlFor="dl-game" className="mb-1.5 block text-xs font-semibold text-[#5D657A]">
+                  Game *
+                </label>
+                <select
+                  id="dl-game"
+                  required
+                  value={dlGameId}
+                  onChange={(e) => setDlGameId(e.target.value)}
+                  className={MODAL_INPUT_CLS}
+                >
+                  {gamesList.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name} ({g.packageId})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
+                <div>
+                  <label htmlFor="dl-platform" className="mb-1.5 block text-xs font-semibold text-[#5D657A]">
+                    Store Platform *
+                  </label>
+                  <select
+                    id="dl-platform"
+                    value={dlPlatform}
+                    onChange={(e) => setDlPlatform(e.target.value as 'ANDROID' | 'IOS')}
+                    className={MODAL_INPUT_CLS}
+                  >
+                    <option value="ANDROID">Android (Google Play)</option>
+                    <option value="IOS">iOS (App Store)</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="dl-date" className="mb-1.5 block text-xs font-semibold text-[#5D657A]">
+                    Report Date *
+                  </label>
+                  <input
+                    id="dl-date"
+                    type="date"
+                    required
+                    value={dlDate}
+                    onChange={(e) => setDlDate(e.target.value)}
+                    className={MODAL_INPUT_CLS}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="dl-count" className="mb-1.5 block text-xs font-semibold text-[#5D657A]">
+                    Downloads *
+                  </label>
+                  <input
+                    id="dl-count"
+                    type="number"
+                    min={0}
+                    required
+                    value={dlCount}
+                    onChange={(e) => setDlCount(e.target.value)}
+                    placeholder="e.g. 1250"
+                    className={`${MODAL_INPUT_CLS} font-mono`}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="dl-source" className="mb-1.5 block text-xs font-semibold text-[#5D657A]">
+                    Reporting Source
+                  </label>
+                  <select
+                    id="dl-source"
+                    value={dlSource}
+                    onChange={(e) =>
+                      setDlSource(
+                        e.target.value as
+                          | 'MANUAL_IMPORT'
+                          | 'GOOGLE_PLAY_API'
+                          | 'APP_STORE_CONNECT_API',
+                      )
+                    }
+                    className={MODAL_INPUT_CLS}
+                  >
+                    <option value="MANUAL_IMPORT">Manual Store Export</option>
+                    <option value="GOOGLE_PLAY_API">Google Play Console</option>
+                    <option value="APP_STORE_CONNECT_API">App Store Connect</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="dl-notes" className="mb-1.5 block text-xs font-semibold text-[#5D657A]">
+                    Notes (optional)
+                  </label>
+                  <input
+                    id="dl-notes"
+                    value={dlNotes}
+                    onChange={(e) => setDlNotes(e.target.value)}
+                    placeholder="e.g. Play Console weekly report"
+                    className={MODAL_INPUT_CLS}
+                  />
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="space-y-3">
+              <div>
+                <label htmlFor="dl-csv" className="mb-1.5 block text-xs font-semibold text-[#5D657A]">
+                  Paste CSV Rows (`packageId,ANDROID|IOS,YYYY-MM-DD,downloads`)
+                </label>
+                <textarea
+                  id="dl-csv"
+                  rows={6}
+                  value={csvText}
+                  onChange={(e) => setCsvText(e.target.value)}
+                  placeholder={`packageId,platform,reportDate,downloads\ncom.emperorsmartsolutions.carromclash,ANDROID,2026-12-26,420\ncom.emperorsmartsolutions.carromclash,IOS,2026-12-26,85`}
+                  className="w-full rounded-2xl border border-[#E2E5F0] bg-[#FAFBFD] p-3.5 font-mono text-xs text-[#0E1117] placeholder:text-[#9DA4B8] focus:border-[#8B92F6] focus:bg-white focus:ring-2 focus:ring-[#EEF0FF]"
+                />
+              </div>
+              {parsedCsvEntries.error ? (
+                <p className="text-xs font-medium text-[#DC2626]">{parsedCsvEntries.error}</p>
+              ) : parsedCsvEntries.rows.length > 0 ? (
+                <p className="text-xs font-medium text-[#15803D]">
+                  Ready to import {parsedCsvEntries.rows.length} validated store download row(s).
+                </p>
+              ) : null}
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="secondary" onClick={() => setDownloadsModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" loading={savingDownloads}>
+              Save Store Downloads
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

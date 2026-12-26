@@ -37,6 +37,11 @@ export class IngestNotificationEventDto {
   occurredAtUtc?: string;
 
   @IsOptional()
+  @IsString()
+  @MaxLength(180)
+  notificationId?: string;
+
+  @IsOptional()
   @IsObject()
   metadata?: Record<string, string | number | boolean>;
 }

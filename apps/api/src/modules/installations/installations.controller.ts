@@ -150,6 +150,20 @@ export class InstallationsController {
     });
   }
 
+  @Get('summary')
+  @RequirePermissions('devices:read')
+  getAdminSummary(
+    @Query('gameId') gameId?: string,
+    @Query('platform') platform?: AppPlatform,
+    @Query('appVersion') appVersion?: string,
+  ) {
+    return this.installationsService.getSummaryForAdmin({
+      gameId,
+      platform,
+      appVersion,
+    });
+  }
+
   @Get(':id')
   @RequirePermissions('devices:read')
   getById(@Param('id', new ParseUUIDPipe()) id: string) {

@@ -50,7 +50,7 @@ D:\push-admin\
 
 ---
 
-## 2. Database Tables Registry (PostgreSQL 18 / Prisma — 19 Normalized Tables + CHECK & Partial Indexes)
+## 2. Database Tables Registry (PostgreSQL 18 / Prisma — 20 Normalized Tables + CHECK & Partial Indexes)
 
 | # | Table Name | Purpose |
 | :-: | :--- | :--- |
@@ -73,6 +73,7 @@ D:\push-admin\
 | 17 | `notification_deliveries` | Per-installation (or topic-send) immutable delivery attempt log (`delivery_uuid`, `fcm_message_id`, `status`, `error_code`, `failure_class`, `attempt_count`, `retry_of_id`) |
 | 18 | `notification_events` | Deduplicated client telemetry (`notification_received`, `notification_displayed`, `notification_opened`, `notification_action_clicked`) |
 | 19 | `admin_audit_logs` | Append-only immutable compliance log of all admin & campaign mutations |
+| 20 | `game_store_downloads` | Normalized daily store-reported downloads per `(game_id, platform, report_date)` from Google Play / App Store Connect / Manual Import (`downloads >= 0` CHECK) |
 
 ---
 

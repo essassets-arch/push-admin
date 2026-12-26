@@ -48,9 +48,16 @@ enum TokenStatus {
 
 enum PermissionStatus {
   GRANTED
+  PROVISIONAL
   DENIED
   NOT_DETERMINED
   UNKNOWN
+}
+
+enum StoreDownloadSource {
+  GOOGLE_PLAY_API
+  APP_STORE_CONNECT_API
+  MANUAL_IMPORT
 }
 
 enum InstallationStatus {
@@ -193,6 +200,7 @@ model AdminUser {
   campaigns     NotificationCampaign[]
   templates     NotificationTemplate[]
   auditLogs     AdminAuditLog[]
+  storeDownloads GameStoreDownload[]
 
   @@index([roleId, status])
   @@index([deletedAt])
@@ -262,6 +270,7 @@ model Game {
   campaignTargets    NotificationTarget[]
   deliveries         NotificationDelivery[]
   events             NotificationEvent[]
+  storeDownloads     GameStoreDownload[]
 
   @@unique([packageId, platform])
   @@index([status, targetingEnabled, deletedAt])
@@ -578,4 +587,25 @@ model AdminAuditLog {
   @@index([actorAdminId, createdAt(sort: Desc)])
   @@index([createdAt(sort: Desc)])
   @@map("admin_audit_logs")
+}
+
+model GameStoreDownload {
+  id           String              @id @default(uuid()) @db.Uuid
+  gameId       String              @map("game_id") @db.Uuid
+  platform     AppPlatform
+  reportDate   DateTime            @map("report_date") @db.Date
+  downloads    Int
+  source       StoreDownloadSource @default(MANUAL_IMPORT)
+  notes        String?             @db.VarChar(255)
+  recordedById String?             @map("recorded_by_id") @db.Uuid
+  createdAt    DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  game       Game       @relation(fields: [gameId], references: [id], onDelete: Restrict)
+  recordedBy AdminUser? @relation(fields: [recordedById], references: [id], onDelete: SetNull)
+
+  @@unique([gameId, platform, reportDate])
+  @@index([reportDate(sort: Desc), platform])
+  @@index([gameId, reportDate(sort: Desc)])
+  @@map("game_store_downloads")
 }

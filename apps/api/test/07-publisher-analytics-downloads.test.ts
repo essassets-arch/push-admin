@@ -1,0 +1,185 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import request from 'supertest';
+import { createTestApp, loginAdmin, TestContext } from './helpers';
+
+describe('07 — Publisher Analytics Funnel, Store Downloads Import & Device Breakdown Summary', () => {
+  let ctx: TestContext;
+  const superAdminEmail = process.env.SEED_SUPER_ADMIN_EMAIL || 'admin@emperorsmartsolutions.com';
+  const superAdminPass = process.env.SEED_SUPER_ADMIN_PASSWORD || 'ChangeMeNow!2026';
+
+  let superCookie = '';
+  let superCsrf = '';
+  let targetGame!: { id: string; packageId: string; name: string };
+  const testReportDate = '2026-12-20';
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+    const sess = await loginAdmin(ctx.app, superAdminEmail, superAdminPass);
+    superCookie = sess.cookieHeader;
+    superCsrf = sess.csrfToken;
+
+    const g = await ctx.prisma.game.findFirstOrThrow({
+      where: { deletedAt: null },
+      orderBy: { name: 'asc' },
+      select: { id: true, packageId: true, name: true },
+    });
+    targetGame = g;
+
+    // Ensure clean slate for test date
+    await ctx.prisma.gameStoreDownload.deleteMany({
+      where: {
+        gameId: targetGame.id,
+        reportDate: new Date(`${testReportDate}T00:00:00.000Z`),
+      },
+    });
+  });
+
+  afterAll(async () => {
+    await ctx.prisma.gameStoreDownload.deleteMany({
+      where: {
+        gameId: targetGame.id,
+        reportDate: new Date(`${testReportDate}T00:00:00.000Z`),
+      },
+    });
+    await ctx.app.close();
+  });
+
+  it('returns honest null storeDownloads when no store download rows exist for the selected range', async () => {
+    const res = await request(ctx.app.getHttpServer())
+      .get(
+        `/api/v1/analytics/publisher?preset=custom&from=${testReportDate}T00:00:00Z&to=${testReportDate}T23:59:59Z&gameId=${targetGame.id}`,
+      )
+      .set('Cookie', superCookie)
+      .expect(200);
+
+    expect(res.body.storeDownloads.hasStoreData).toBe(false);
+    expect(res.body.storeDownloads.totalDownloads).toBeNull();
+    expect(res.body.devices).toHaveProperty('totalRegistered');
+    expect(res.body.devices).toHaveProperty('activeDevices');
+    expect(res.body.devices).toHaveProperty('eligibleDevices');
+    expect(res.body.devices.permissions).toHaveProperty('provisional');
+    expect(res.body.notifications).toHaveProperty('submitted');
+    expect(res.body.notifications).toHaveProperty('fcmAccepted');
+    expect(res.body.notifications).toHaveProperty('received');
+    expect(res.body.notifications).toHaveProperty('displayed');
+    expect(res.body.notifications).toHaveProperty('clicked');
+    expect(Array.isArray(res.body.perGame)).toBe(true);
+    expect(res.body.perGame.length).toBe(1);
+    expect(res.body.perGame[0].storeDownloads).toBeNull();
+  });
+
+  it('imports Android & iOS store downloads idempotently and exposes platform-filtered totals', async () => {
+    const firstImport = await request(ctx.app.getHttpServer())
+      .post('/api/v1/analytics/store-downloads/import')
+      .set('Cookie', superCookie)
+      .set('X-CSRF-Token', superCsrf)
+      .send({
+        entries: [
+          {
+            packageId: targetGame.packageId,
+            platform: 'ANDROID',
+            reportDate: testReportDate,
+            downloads: 420,
+            source: 'GOOGLE_PLAY_API',
+            notes: 'Play Console export',
+          },
+          {
+            gameId: targetGame.id,
+            platform: 'IOS',
+            reportDate: testReportDate,
+            downloads: 80,
+            source: 'APP_STORE_CONNECT_API',
+          },
+        ],
+      })
+      .expect(201);
+
+    expect(firstImport.body.importedCount).toBe(2);
+    expect(firstImport.body.totalDownloadsSum).toBe(500);
+
+    // Upsert same Android date cleanly (420 -> 450)
+    await request(ctx.app.getHttpServer())
+      .post('/api/v1/analytics/store-downloads/import')
+      .set('Cookie', superCookie)
+      .set('X-CSRF-Token', superCsrf)
+      .send({
+        entries: [
+          {
+            gameId: targetGame.id,
+            platform: 'ANDROID',
+            reportDate: testReportDate,
+            downloads: 450,
+            source: 'MANUAL_IMPORT',
+          },
+        ],
+      })
+      .expect(201);
+
+    const allPlat = await request(ctx.app.getHttpServer())
+      .get(
+        `/api/v1/analytics/publisher?preset=custom&from=${testReportDate}T00:00:00Z&to=${testReportDate}T23:59:59Z&gameId=${targetGame.id}`,
+      )
+      .set('Cookie', superCookie)
+      .expect(200);
+
+    expect(allPlat.body.storeDownloads.hasStoreData).toBe(true);
+    expect(allPlat.body.storeDownloads.totalDownloads).toBe(530);
+    expect(allPlat.body.storeDownloads.androidDownloads).toBe(450);
+    expect(allPlat.body.storeDownloads.iosDownloads).toBe(80);
+    expect(allPlat.body.perGame[0].storeDownloads).toBe(530);
+
+    // Platform filter IOS only
+    const iosOnly = await request(ctx.app.getHttpServer())
+      .get(
+        `/api/v1/analytics/publisher?preset=custom&from=${testReportDate}T00:00:00Z&to=${testReportDate}T23:59:59Z&gameId=${targetGame.id}&platform=IOS`,
+      )
+      .set('Cookie', superCookie)
+      .expect(200);
+
+    expect(iosOnly.body.storeDownloads.totalDownloads).toBe(80);
+    expect(iosOnly.body.storeDownloads.androidDownloads).toBeNull();
+    expect(iosOnly.body.storeDownloads.iosDownloads).toBe(80);
+  });
+
+  it('rejects invalid platform filters and unknown packageIds cleanly', async () => {
+    await request(ctx.app.getHttpServer())
+      .get('/api/v1/analytics/publisher?platform=WINDOWS')
+      .set('Cookie', superCookie)
+      .expect(400);
+
+    await request(ctx.app.getHttpServer())
+      .post('/api/v1/analytics/store-downloads/import')
+      .set('Cookie', superCookie)
+      .set('X-CSRF-Token', superCsrf)
+      .send({
+        entries: [
+          {
+            packageId: 'com.nonexistent.fakegame',
+            platform: 'ANDROID',
+            reportDate: testReportDate,
+            downloads: 10,
+          },
+        ],
+      })
+      .expect(400);
+  });
+
+  it('returns detailed device breakdown summary on GET /api/v1/installations/summary', async () => {
+    const res = await request(ctx.app.getHttpServer())
+      .get('/api/v1/installations/summary')
+      .set('Cookie', superCookie)
+      .expect(200);
+
+    expect(typeof res.body.totalRegistered).toBe('number');
+    expect(typeof res.body.activeDevices).toBe('number');
+    expect(typeof res.body.eligibleDevices).toBe('number');
+    expect(typeof res.body.androidCount).toBe('number');
+    expect(typeof res.body.iosCount).toBe('number');
+    expect(res.body.androidCount + res.body.iosCount).toBe(res.body.totalRegistered);
+    expect(res.body.permissions).toHaveProperty('granted');
+    expect(res.body.permissions).toHaveProperty('provisional');
+    expect(res.body.permissions).toHaveProperty('denied');
+    expect(res.body.tokens).toHaveProperty('valid');
+    expect(res.body.attestations).toHaveProperty('verified');
+  });
+});

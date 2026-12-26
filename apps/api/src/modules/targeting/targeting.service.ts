@@ -10,7 +10,7 @@ export interface SegmentFilterInput {
   countryCode?: string;
   activeWithinDays?: number;
   inactiveAtLeastDays?: number;
-  permissionStatus?: 'GRANTED' | 'DENIED' | 'NOT_DETERMINED' | 'UNKNOWN';
+  permissionStatus?: 'GRANTED' | 'PROVISIONAL' | 'DENIED' | 'NOT_DETERMINED' | 'UNKNOWN';
 }
 
 export interface TargetResolutionInput {

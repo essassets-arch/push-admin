@@ -59,9 +59,15 @@ export function humanStatusLabel(status: string): string {
     INVALID: 'Invalid',
     UNREGISTERED: 'Unregistered',
     GRANTED: 'Granted',
+    PROVISIONAL: 'Provisional',
     DENIED: 'Denied',
     NOT_DETERMINED: 'Not Asked',
     UNKNOWN: 'Unknown',
+    GOOGLE_PLAY_API: 'Google Play',
+    APP_STORE_CONNECT_API: 'App Store Connect',
+    MANUAL_IMPORT: 'Manual Import',
+    notification_opened: 'Opened',
+    notification_action_clicked: 'Action Clicked',
     SCHEDULED: 'Scheduled',
     ENQUEUED: 'Queued',
     EXECUTED: 'Sent',
@@ -123,6 +129,7 @@ export function statusBadgeTone(status: string): BadgeTone {
     case 'SUBMITTED':
     case 'IMAGE':
     case 'IMAGE_URL':
+    case 'PROVISIONAL':
       return 'info';
     default:
       return 'neutral';

@@ -668,6 +668,107 @@ export class InstallationsService {
     };
   }
 
+  async getSummaryForAdmin(params: {
+    gameId?: string;
+    platform?: AppPlatform;
+    appVersion?: string;
+  }) {
+    const where: Prisma.DeviceInstallationWhereInput = { deletedAt: null };
+    if (params.gameId) where.gameId = params.gameId;
+    if (params.platform) where.platform = params.platform;
+    if (params.appVersion) where.appVersion = params.appVersion;
+
+    const activeCutoff = new Date(Date.now() - 30 * 86_400_000);
+
+    const [games, matrix, active30dCount] = await Promise.all([
+      this.prisma.game.findMany({
+        where: { deletedAt: null, ...(params.gameId ? { id: params.gameId } : {}) },
+        select: { id: true, targetingEnabled: true },
+      }),
+      this.prisma.deviceInstallation.groupBy({
+        by: ['gameId', 'platform', 'status', 'tokenStatus', 'permissionStatus', 'attestationStatus'],
+        where,
+        _count: { _all: true },
+      }),
+      this.prisma.deviceInstallation.count({
+        where: {
+          ...where,
+          status: InstallationStatus.ACTIVE,
+          lastActivityAt: { gte: activeCutoff },
+        },
+      }),
+    ]);
+
+    const targetableMap = new Map(games.map((g) => [g.id, g.targetingEnabled]));
+    let totalRegistered = 0;
+    let eligibleDevices = 0;
+    let androidCount = 0;
+    let iosCount = 0;
+
+    const permissions = { granted: 0, provisional: 0, denied: 0, notDetermined: 0, unknown: 0 };
+    const tokens = { valid: 0, stale: 0, invalid: 0, unregistered: 0 };
+    const statuses = { active: 0, disabled: 0, revoked: 0 };
+    const attestations = { verified: 0, signedKey: 0, devTest: 0, unverified: 0, failed: 0 };
+
+    for (const row of matrix) {
+      const c = row._count._all;
+      totalRegistered += c;
+      if (row.platform === AppPlatform.ANDROID) androidCount += c;
+      else iosCount += c;
+
+      if (row.permissionStatus === PermissionStatus.GRANTED) permissions.granted += c;
+      else if (row.permissionStatus === PermissionStatus.PROVISIONAL) permissions.provisional += c;
+      else if (row.permissionStatus === PermissionStatus.DENIED) permissions.denied += c;
+      else if (row.permissionStatus === PermissionStatus.NOT_DETERMINED) permissions.notDetermined += c;
+      else permissions.unknown += c;
+
+      if (row.tokenStatus === TokenStatus.VALID) tokens.valid += c;
+      else if (row.tokenStatus === TokenStatus.STALE) tokens.stale += c;
+      else if (row.tokenStatus === TokenStatus.INVALID) tokens.invalid += c;
+      else tokens.unregistered += c;
+
+      if (row.status === InstallationStatus.ACTIVE) statuses.active += c;
+      else if (row.status === InstallationStatus.DISABLED) statuses.disabled += c;
+      else statuses.revoked += c;
+
+      if (
+        row.attestationStatus === AttestationStatus.APP_CHECK_VERIFIED ||
+        row.attestationStatus === AttestationStatus.PLAY_INTEGRITY_VERIFIED
+      ) {
+        attestations.verified += c;
+      } else if (row.attestationStatus === AttestationStatus.HMAC_VERIFIED) {
+        attestations.signedKey += c;
+      } else if (row.attestationStatus === AttestationStatus.DEV_BYPASS) {
+        attestations.devTest += c;
+      } else if (row.attestationStatus === AttestationStatus.FAILED) {
+        attestations.failed += c;
+      } else {
+        attestations.unverified += c;
+      }
+
+      if (
+        (targetableMap.get(row.gameId) ?? false) &&
+        row.status === InstallationStatus.ACTIVE &&
+        row.tokenStatus === TokenStatus.VALID &&
+        row.permissionStatus !== PermissionStatus.DENIED
+      ) {
+        eligibleDevices += c;
+      }
+    }
+
+    return {
+      totalRegistered,
+      activeDevices: active30dCount,
+      eligibleDevices,
+      androidCount,
+      iosCount,
+      permissions,
+      tokens,
+      statuses,
+      attestations,
+    };
+  }
+
   async getByIdForAdmin(id: string) {
     const row = await this.prisma.deviceInstallation.findFirst({
       where: { id, deletedAt: null },
