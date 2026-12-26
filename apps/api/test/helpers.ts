@@ -53,12 +53,16 @@ export class MockFcmTransport implements FcmTransportAdapter {
     success: true,
     messageId: `mock_topic_${crypto.randomBytes(6).toString('hex')}`,
   });
+  public validateMulticast?: (tokens: string[]) => Promise<FcmSingleResult[]>;
+  public validateFidMulticast?: (fids: string[]) => Promise<FcmSingleResult[]>;
 
   reset(): void {
     this.multicastCalls = [];
     this.fidMulticastCalls = [];
     this.topicCalls = [];
     this.appCheckTokens.clear();
+    this.validateMulticast = undefined;
+    this.validateFidMulticast = undefined;
     this.tokenResponder = () => ({
       success: true,
       messageId: `mock_fcm_${crypto.randomBytes(6).toString('hex')}`,

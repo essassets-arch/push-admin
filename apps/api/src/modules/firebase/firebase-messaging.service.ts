@@ -42,6 +42,8 @@ export interface VerifiedAppCheckClaim {
 export interface FcmTransportAdapter {
   sendMulticast(tokens: string[], payload: FcmMessagePayload): Promise<FcmSingleResult[]>;
   sendFidMulticast?(fids: string[], payload: FcmMessagePayload): Promise<FcmSingleResult[]>;
+  validateMulticast?(tokens: string[]): Promise<FcmSingleResult[]>;
+  validateFidMulticast?(fids: string[]): Promise<FcmSingleResult[]>;
   sendTopic(topic: string, payload: FcmMessagePayload): Promise<FcmSingleResult>;
   verifyAppCheckToken?(token: string, consume?: boolean): Promise<VerifiedAppCheckClaim>;
 }
@@ -148,6 +150,92 @@ export class FirebaseMessagingService implements OnModuleInit {
    */
   setCustomTransport(adapter: FcmTransportAdapter | null): void {
     this.customTransport = adapter;
+  }
+
+  /**
+   * True when real FCM `validate_only: true` dry-run hygiene checks can execute safely
+   * without sending visible notifications (or when a test adapter explicitly hooks validation).
+   */
+  canRunDryRunValidation(): boolean {
+    if (this.customTransport) {
+      return Boolean(
+        this.customTransport.validateFidMulticast || this.customTransport.validateMulticast,
+      );
+    }
+    const env = getAppEnv();
+    return !env.FCM_DRY_RUN && this.firebaseApp !== null;
+  }
+
+  /**
+   * Silently validates up to 500 FIDs using FCM HTTP v1 `validate_only: true`.
+   * Sends ZERO notifications to devices and fails open on transient/unexpected errors.
+   */
+  async validateFidMulticast(fids: string[]): Promise<FcmSingleResult[]> {
+    if (fids.length === 0) return [];
+    if (fids.length > 500) {
+      throw new Error('FCM FID validation hard limit exceeded: maximum 500 FIDs per batch.');
+    }
+
+    if (this.customTransport?.validateFidMulticast) {
+      return this.customTransport.validateFidMulticast(fids);
+    }
+
+    const env = getAppEnv();
+    if (env.FCM_DRY_RUN || !this.firebaseApp || this.customTransport) {
+      return fids.map(() => ({ success: true }));
+    }
+
+    try {
+      const message: FidMulticastMessage = {
+        fids,
+        data: { ess_hygiene_check: '1' },
+      };
+      const response = await getMessaging(this.firebaseApp).sendEachForMulticast(message, true);
+      return this.mapBatchResponses(response);
+    } catch (err) {
+      appLogger.warn(
+        { count: fids.length, err: err instanceof Error ? err.message : String(err) },
+        'Silent FCM FID dry-run hygiene check failed open; continuing normally',
+      );
+      return fids.map(() => ({ success: true }));
+    }
+  }
+
+  /**
+   * Silently validates up to 500 legacy FCM registration tokens using `validate_only: true`.
+   * Sends ZERO notifications to devices and fails open on transient/unexpected errors.
+   */
+  async validateTokenMulticast(tokens: string[]): Promise<FcmSingleResult[]> {
+    if (tokens.length === 0) return [];
+    if (tokens.length > 500) {
+      throw new Error('FCM token validation hard limit exceeded: maximum 500 tokens per batch.');
+    }
+
+    if (this.customTransport?.validateMulticast) {
+      return this.customTransport.validateMulticast(tokens);
+    }
+
+    const env = getAppEnv();
+    if (env.FCM_DRY_RUN || !this.firebaseApp || this.customTransport) {
+      return tokens.map(() => ({ success: true }));
+    }
+
+    try {
+      const response = await getMessaging(this.firebaseApp).sendEachForMulticast(
+        {
+          tokens,
+          data: { ess_hygiene_check: '1' },
+        },
+        true,
+      );
+      return this.mapBatchResponses(response);
+    } catch (err) {
+      appLogger.warn(
+        { count: tokens.length, err: err instanceof Error ? err.message : String(err) },
+        'Silent FCM token dry-run hygiene check failed open; continuing normally',
+      );
+      return tokens.map(() => ({ success: true }));
+    }
   }
 
   private buildAndroidConfig(payload: FcmMessagePayload): AndroidConfig {

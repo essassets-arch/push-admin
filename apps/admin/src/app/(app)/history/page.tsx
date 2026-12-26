@@ -738,8 +738,12 @@ function NotificationHistoryContent() {
                     {formatNumber(summary.failedNotifications)}
                   </div>
                   <p className="mt-2 text-[11.5px] text-[#8E95A9]">
-                    {formatNumber(summary.failedPermanent)} uninstalled ·{' '}
-                    {formatNumber(summary.pendingNotifications)} pending
+                    {formatNumber(summary.failedUninstalled ?? summary.failedPermanent)} uninstalled
+                    {' · '}
+                    {formatNumber(summary.failedDeliveryErrors ?? summary.failedRetryable)} delivery errors
+                    {summary.pendingNotifications > 0
+                      ? ` · ${formatNumber(summary.pendingNotifications)} pending`
+                      : ''}
                   </p>
                 </div>
               </div>

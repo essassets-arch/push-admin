@@ -362,6 +362,8 @@ export interface NotificationHistoryResponse {
     failedNotifications: number;
     failedRetryable: number;
     failedPermanent: number;
+    failedUninstalled?: number;
+    failedDeliveryErrors?: number;
     deliveryRatePct: number | null;
     confirmedDeliveryRatePct: number | null;
     ctrPct: number | null;

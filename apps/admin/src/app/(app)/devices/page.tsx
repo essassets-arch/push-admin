@@ -7,6 +7,7 @@ import {
   Ban,
   Bell,
   CheckCircle2,
+  RefreshCw,
   Search,
   ShieldCheck,
   ShieldOff,
@@ -104,6 +105,7 @@ function DevicesContent() {
     gameName: string;
   } | null>(null);
   const [mutating, setMutating] = useState(false);
+  const [sweeping, setSweeping] = useState(false);
 
   useEffect(() => {
     apiFetch<{ items: GameListItem[] }>('/games?limit=100')
@@ -238,6 +240,32 @@ function DevicesContent() {
     }
   };
 
+  const handleHygieneSweep = async () => {
+    setSweeping(true);
+    try {
+      const res = await apiFetch<{ checked: number; pruned: number }>('/campaigns/hygiene-sweep', {
+        method: 'POST',
+      });
+      pushToast({
+        type: 'success',
+        title: 'Device hygiene complete',
+        message:
+          res.pruned > 0
+            ? `Checked ${formatNumber(res.checked)} active devices and cleaned ${formatNumber(res.pruned)} uninstalled subscription(s).`
+            : `Checked ${formatNumber(res.checked)} active devices — all subscriptions are active.`,
+      });
+      void loadDevices();
+    } catch (err) {
+      pushToast({
+        type: 'error',
+        title: 'Hygiene check failed',
+        message: err instanceof ApiError ? err.message : 'Unable to check uninstalled devices.',
+      });
+    } finally {
+      setSweeping(false);
+    }
+  };
+
   const activeSharePct =
     summary && summary.totalRegistered > 0
       ? (summary.activeDevices / summary.totalRegistered) * 100
@@ -249,6 +277,18 @@ function DevicesContent() {
         title="Devices"
         subtitle="Detailed per-game device breakdown, notification permission health, and masked installations."
         breadcrumbs={[{ label: 'Overview', href: '/overview' }, { label: 'Devices' }]}
+        actions={
+          canManage ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              loading={sweeping}
+              onClick={() => void handleHygieneSweep()}
+            >
+              <RefreshCw className="h-3.5 w-3.5" /> Clean Uninstalled
+            </Button>
+          ) : undefined
+        }
       />
 
       {/* Detailed Device Breakdown Strip */}

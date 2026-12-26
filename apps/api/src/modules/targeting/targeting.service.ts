@@ -58,6 +58,7 @@ export class TargetingService {
       deletedAt: null,
       status: 'ACTIVE',
       tokenStatus: 'VALID',
+      permissionStatus: { not: 'DENIED' }, // Respect users who explicitly revoked OS notification permission
     };
 
     if (onlyInstallationIds && onlyInstallationIds.length > 0) {
@@ -103,6 +104,7 @@ export class TargetingService {
           deletedAt: null,
           status: 'ACTIVE',
           tokenStatus: 'VALID',
+          permissionStatus: { not: 'DENIED' },
           game: {
             deletedAt: null,
             targetingEnabled: true,
@@ -260,7 +262,12 @@ export class TargetingService {
             gameId: g.id,
             topicName,
             subscribed: true,
-            installation: { status: 'ACTIVE', tokenStatus: 'VALID', deletedAt: null },
+            installation: {
+              status: 'ACTIVE',
+              tokenStatus: 'VALID',
+              permissionStatus: { not: 'DENIED' },
+              deletedAt: null,
+            },
           },
         });
       } else {

@@ -9,11 +9,14 @@ import {
   Bell,
   CalendarClock,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
   ExternalLink,
   Eye,
   FileText,
   FlaskConical,
+  Globe2,
   History,
   Image as ImageIcon,
   Layers,
@@ -21,12 +24,10 @@ import {
   MessageSquareText,
   Plus,
   Save,
-  Search,
   Send,
   Smartphone,
   Trash2,
   Upload,
-  Users,
   X,
 } from 'lucide-react';
 import {
@@ -55,7 +56,6 @@ import {
 } from '@/lib/format';
 import type {
   CampaignDetailResponse,
-  GameListItem,
   InstallationItem,
   NotificationHistoryItem,
   NotificationHistoryResponse,
@@ -64,18 +64,19 @@ import type {
   TemplateItem,
 } from '@/lib/types';
 
-type TargetMode =
-  | 'SINGLE_GAME'
-  | 'SELECTED_GAMES'
-  | 'ALL_GAMES'
-  | 'SPECIFIC_DEVICES'
-  | 'TOPIC'
-  | 'SEGMENT';
-
 interface KvPair {
   key: string;
   value: string;
 }
+
+const GLOBAL_AUDIENCE_POLICY: Array<{ label: string; value: string }> = [
+  { label: 'Audience', value: 'All Eligible Subscribers' },
+  { label: 'Devices', value: 'All Supported (Android & iOS)' },
+  { label: 'Locations', value: 'Worldwide' },
+  { label: 'Targeting', value: 'Disabled' },
+  { label: 'Segmentation', value: 'Disabled' },
+  { label: 'Filters & Exclusions', value: 'None' },
+];
 
 const NOTIFICATION_TYPE_OPTIONS: Array<{
   key: NotificationType;
@@ -128,36 +129,17 @@ function SendComposerContent() {
   const { hasPermission } = useAuth();
   const { pushToast } = useToast();
 
-  const preselectedGameId = searchParams.get('gameId');
   const preselectedTemplateId = searchParams.get('templateId');
   const duplicateFromId = searchParams.get('duplicateFrom');
 
   // Catalog data
-  const [games, setGames] = useState<GameListItem[]>([]);
   const [templates, setTemplates] = useState<TemplateItem[]>([]);
   const [recentHistory, setRecentHistory] = useState<NotificationHistoryItem[]>([]);
   const [recentHistoryTotal, setRecentHistoryTotal] = useState(0);
   const [loadingCatalog, setLoadingCatalog] = useState(true);
+  const [showAppsBreakdown, setShowAppsBreakdown] = useState(false);
 
-  // Target state
-  const [targetMode, setTargetMode] = useState<TargetMode>('SINGLE_GAME');
-  const [selectedGameIds, setSelectedGameIds] = useState<string[]>([]);
-  const [topicSuffix, setTopicSuffix] = useState('announcements');
-  const [segPlatform, setSegPlatform] = useState('');
-  const [segAppVersion, setSegAppVersion] = useState('');
-  const [segLocale, setSegLocale] = useState('');
-  const [segCountry, setSegCountry] = useState('');
-  const [segPermission, setSegPermission] = useState('');
-  const [segActiveDays, setSegActiveDays] = useState('');
-
-  // Specific Users (devices) targeting state
-  const [specificDevices, setSpecificDevices] = useState<InstallationItem[]>([]);
-  const [loadingSpecificDevices, setLoadingSpecificDevices] = useState(false);
-  const [specificGameFilter, setSpecificGameFilter] = useState('');
-  const [specificDeviceSearch, setSpecificDeviceSearch] = useState('');
-  const [selectedInstallationIds, setSelectedInstallationIds] = useState<string[]>([]);
-
-  // Live audience estimate
+  // Live global audience estimate (All Eligible Subscribers across Android & iOS worldwide)
   const [estimate, setEstimate] = useState<TargetEstimateResponse | null>(null);
   const [estimating, setEstimating] = useState(false);
   const [estimateError, setEstimateError] = useState<string | null>(null);
@@ -198,9 +180,6 @@ function SendComposerContent() {
 
   // Action states & modals
   const [submitting, setSubmitting] = useState(false);
-  const [allGamesModalOpen, setAllGamesModalOpen] = useState(false);
-  const [allGamesChecked, setAllGamesChecked] = useState(false);
-  const [pendingAction, setPendingAction] = useState<'send' | 'schedule'>('send');
 
   // Test push modal
   const [testModalOpen, setTestModalOpen] = useState(false);
@@ -223,7 +202,7 @@ function SendComposerContent() {
   }, [loadRecentHistory]);
 
   const applyDuplicateCampaign = useCallback(
-    async (campaignId: string, eligibleList: GameListItem[]) => {
+    async (campaignId: string) => {
       try {
         const src = await apiFetch<CampaignDetailResponse>(`/campaigns/${campaignId}`);
         const nextType: NotificationType =
@@ -247,21 +226,10 @@ function SendComposerContent() {
             Object.entries(src.customDataJson).map(([k, v]) => ({ key: k, value: String(v) })),
           );
         }
-        const eligibleIds = new Set(eligibleList.map((g) => g.id));
-        const targetIds = src.targets.map((t) => t.game.id).filter((id) => eligibleIds.has(id));
-        if (src.targetMode === 'ALL_GAMES') {
-          setTargetMode('ALL_GAMES');
-        } else if (targetIds.length > 1) {
-          setTargetMode('SELECTED_GAMES');
-          setSelectedGameIds(targetIds);
-        } else if (targetIds.length === 1) {
-          setTargetMode('SINGLE_GAME');
-          setSelectedGameIds(targetIds);
-        }
         pushToast({
           type: 'info',
           title: 'Campaign duplicated',
-          message: `Loaded content from "${src.name}". Review and send when ready.`,
+          message: `Loaded content from "${src.name}" for All Eligible Subscribers.`,
         });
       } catch {
         pushToast({
@@ -275,23 +243,12 @@ function SendComposerContent() {
   );
 
   useEffect(() => {
-    Promise.all([
-      apiFetch<{ items: GameListItem[] }>('/games?limit=100'),
-      apiFetch<{ items: TemplateItem[] }>('/templates?limit=100'),
-    ])
-      .then(([gRes, tRes]) => {
-        setGames(gRes.items);
+    apiFetch<{ items: TemplateItem[] }>('/templates?limit=100')
+      .then((tRes) => {
         setTemplates(tRes.items);
-        const eligible = gRes.items.filter((g) => g.targetingEnabled);
         if (duplicateFromId) {
-          void applyDuplicateCampaign(duplicateFromId, eligible);
+          void applyDuplicateCampaign(duplicateFromId);
           return;
-        }
-        if (preselectedGameId && eligible.some((g) => g.id === preselectedGameId)) {
-          setTargetMode('SINGLE_GAME');
-          setSelectedGameIds([preselectedGameId]);
-        } else if (eligible.length > 0) {
-          setSelectedGameIds([eligible[0].id]);
         }
         if (preselectedTemplateId) {
           const tpl = tRes.items.find((t) => t.id === preselectedTemplateId);
@@ -308,75 +265,10 @@ function SendComposerContent() {
         }
       })
       .catch(() => {
-        pushToast({ type: 'error', title: 'Load error', message: 'Could not load games or templates.' });
+        pushToast({ type: 'error', title: 'Load error', message: 'Could not load notification templates.' });
       })
       .finally(() => setLoadingCatalog(false));
-  }, [preselectedGameId, preselectedTemplateId, duplicateFromId, applyDuplicateCampaign, pushToast]);
-
-  const eligibleGames = useMemo(() => games.filter((g) => g.targetingEnabled), [games]);
-  const eligibleGameIdSet = useMemo(() => new Set(eligibleGames.map((g) => g.id)), [eligibleGames]);
-  const disabledGames = useMemo(() => games.filter((g) => !g.targetingEnabled), [games]);
-  const activeSingleGame = useMemo(
-    () => eligibleGames.find((g) => g.id === selectedGameIds[0]) || null,
-    [eligibleGames, selectedGameIds],
-  );
-
-  useEffect(() => {
-    if (targetMode !== 'SPECIFIC_DEVICES') return;
-    let cancelled = false;
-    setLoadingSpecificDevices(true);
-    const qs = new URLSearchParams({ limit: '100', status: 'ACTIVE', tokenStatus: 'VALID' });
-    if (specificGameFilter) qs.set('gameId', specificGameFilter);
-    apiFetch<{ items: InstallationItem[] }>(`/installations?${qs.toString()}`)
-      .then((res) => {
-        if (cancelled) return;
-        const eligibleOnly = res.items.filter((d) => eligibleGameIdSet.has(d.gameId));
-        setSpecificDevices(eligibleOnly);
-      })
-      .catch(() => {
-        if (!cancelled) setSpecificDevices([]);
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingSpecificDevices(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [targetMode, specificGameFilter, eligibleGameIdSet]);
-
-  const filteredSpecificDevices = useMemo(() => {
-    const q = specificDeviceSearch.trim().toLowerCase();
-    if (!q) return specificDevices;
-    return specificDevices.filter(
-      (d) =>
-        d.game.name.toLowerCase().includes(q) ||
-        (d.deviceModel || '').toLowerCase().includes(q) ||
-        d.appVersion.toLowerCase().includes(q) ||
-        d.fcmTokenMasked.toLowerCase().includes(q) ||
-        d.installationUuid.toLowerCase().includes(q),
-    );
-  }, [specificDevices, specificDeviceSearch]);
-
-  const computedTopicName = useMemo(() => {
-    if (targetMode !== 'TOPIC' || !activeSingleGame) return undefined;
-    const cleanSuffix = topicSuffix
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9_]/g, '_');
-    return `ess_game_${activeSingleGame.slug}_${cleanSuffix || 'announcements'}`;
-  }, [targetMode, activeSingleGame, topicSuffix]);
-
-  const computedSegmentFilter = useMemo(() => {
-    if (targetMode !== 'SEGMENT') return undefined;
-    const out: Record<string, string | number> = {};
-    if (segPlatform) out.platform = segPlatform;
-    if (segAppVersion.trim()) out.appVersion = segAppVersion.trim();
-    if (segLocale.trim()) out.locale = segLocale.trim();
-    if (segCountry.trim().length === 2) out.countryCode = segCountry.trim().toUpperCase();
-    if (segPermission) out.permissionStatus = segPermission;
-    if (segActiveDays && Number(segActiveDays) > 0) out.activeWithinDays = Number(segActiveDays);
-    return Object.keys(out).length > 0 ? out : undefined;
-  }, [targetMode, segPlatform, segAppVersion, segLocale, segCountry, segPermission, segActiveDays]);
+  }, [preselectedTemplateId, duplicateFromId, applyDuplicateCampaign, pushToast]);
 
   const scheduledIsoUtc = useMemo(() => {
     if (!scheduleDateIst || !scheduleTimeIst) return null;
@@ -445,17 +337,6 @@ function SendComposerContent() {
 
   useEffect(() => {
     if (loadingCatalog) return;
-    if (targetMode === 'SPECIFIC_DEVICES') {
-      if (selectedInstallationIds.length === 0) {
-        setEstimate(null);
-        setEstimateError('Select at least one active player device to target.');
-        return;
-      }
-    } else if (targetMode !== 'ALL_GAMES' && selectedGameIds.length === 0) {
-      setEstimate(null);
-      setEstimateError('Select at least one eligible game to estimate audience.');
-      return;
-    }
 
     const controller = new AbortController();
     const timer = setTimeout(async () => {
@@ -466,40 +347,25 @@ function SendComposerContent() {
           method: 'POST',
           signal: controller.signal,
           body: {
-            targetMode,
-            gameIds:
-              targetMode === 'ALL_GAMES' || targetMode === 'SPECIFIC_DEVICES'
-                ? undefined
-                : selectedGameIds,
-            targetInstallationIds:
-              targetMode === 'SPECIFIC_DEVICES' ? selectedInstallationIds : undefined,
-            topicName: computedTopicName,
-            segmentFilter: computedSegmentFilter,
+            targetMode: 'ALL_GAMES',
           },
         });
         setEstimate(res);
       } catch (err) {
         if ((err as Error).name !== 'AbortError') {
           setEstimate(null);
-          setEstimateError(err instanceof ApiError ? err.message : 'Unable to estimate audience.');
+          setEstimateError(err instanceof ApiError ? err.message : 'Unable to load active subscriber count.');
         }
       } finally {
         setEstimating(false);
       }
-    }, 260);
+    }, 150);
 
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [
-    loadingCatalog,
-    targetMode,
-    selectedGameIds,
-    selectedInstallationIds,
-    computedTopicName,
-    computedSegmentFilter,
-  ]);
+  }, [loadingCatalog]);
 
   const selectedTemplate = useMemo(
     () => templates.find((t) => t.id === selectedTemplateId) || null,
@@ -545,6 +411,9 @@ function SendComposerContent() {
     }
     if (!title.trim()) return 'Enter a notification title.';
     if (!body.trim()) return 'Enter a notification message body.';
+    if (/\{\{[^}]+\}\}/.test(title) || /\{\{[^}]+\}\}/.test(body)) {
+      return 'Replace all {{placeholder}} variables in the title or body before sending.';
+    }
 
     if (notificationType === 'IMAGE' || notificationType === 'IMAGE_URL') {
       if (!imageUrlTrimmed) {
@@ -564,14 +433,6 @@ function SendComposerContent() {
       }
     }
 
-    if (targetMode === 'SPECIFIC_DEVICES') {
-      if (selectedInstallationIds.length === 0) {
-        return 'Select at least one active device in Specific Users targeting.';
-      }
-    } else if (targetMode !== 'ALL_GAMES' && selectedGameIds.length === 0) {
-      return 'Select at least one target game.';
-    }
-
     if (estimateError) return estimateError;
     return null;
   }, [
@@ -581,9 +442,6 @@ function SendComposerContent() {
     notificationType,
     imageUrlTrimmed,
     clickUrlTrimmed,
-    targetMode,
-    selectedInstallationIds.length,
-    selectedGameIds.length,
     estimateError,
   ]);
 
@@ -605,15 +463,7 @@ function SendComposerContent() {
         customData: buildCustomDataObject(),
         language,
         priority,
-        targetMode,
-        gameIds:
-          targetMode === 'ALL_GAMES' || targetMode === 'SPECIFIC_DEVICES'
-            ? undefined
-            : selectedGameIds,
-        targetInstallationIds:
-          targetMode === 'SPECIFIC_DEVICES' ? selectedInstallationIds : undefined,
-        topicName: computedTopicName,
-        segmentFilter: computedSegmentFilter,
+        targetMode: 'ALL_GAMES',
       },
     });
   };
@@ -627,8 +477,12 @@ function SendComposerContent() {
     setSubmitting(true);
     try {
       const created = await createDraftCampaign();
-      pushToast({ type: 'success', title: 'Draft saved', message: `${created.name} saved to Campaigns.` });
-      router.push(`/campaigns/${created.id}`);
+      pushToast({
+        type: 'success',
+        title: 'Draft saved',
+        message: `${created.name} saved to Notification History.`,
+      });
+      router.push(`/history/${created.id}`);
     } catch (err) {
       pushToast({
         type: 'error',
@@ -640,7 +494,7 @@ function SendComposerContent() {
     }
   };
 
-  const executeSendOrSchedule = async (action: 'send' | 'schedule', confirmAllGames: boolean) => {
+  const executeSendOrSchedule = async (action: 'send' | 'schedule') => {
     if (action === 'schedule' && !scheduledIsoUtc) {
       pushToast({ type: 'error', title: 'Schedule time required', message: 'Pick a future date and time in IST.' });
       return;
@@ -651,14 +505,14 @@ function SendComposerContent() {
       if (action === 'send') {
         await apiFetch(`/campaigns/${created.id}/send`, {
           method: 'POST',
-          body: { confirmAllGames },
+          body: { confirmAllGames: true },
         });
         pushToast({
           type: 'success',
-          title: 'Campaign submitted',
-          message: 'Delivery has started. Inspect live results in Campaign Detail.',
+          title: 'Notification sent to all eligible subscribers',
+          message: 'Delivery has started across all supported devices worldwide.',
         });
-        router.push(`/campaigns/${created.id}`);
+        router.push(`/history/${created.id}`);
       } else {
         await apiFetch('/schedules', {
           method: 'POST',
@@ -666,7 +520,7 @@ function SendComposerContent() {
             campaignId: created.id,
             scheduledForUtc: scheduledIsoUtc,
             displayTimezone: 'Asia/Kolkata',
-            confirmAllGames,
+            confirmAllGames: true,
           },
         });
         pushToast({
@@ -676,7 +530,6 @@ function SendComposerContent() {
         });
         router.push('/scheduled');
       }
-      setAllGamesModalOpen(false);
     } catch (err) {
       pushToast({
         type: 'error',
@@ -698,13 +551,7 @@ function SendComposerContent() {
       pushToast({ type: 'error', title: 'Schedule time required', message: 'Select a future date and time.' });
       return;
     }
-    if (targetMode === 'ALL_GAMES') {
-      setPendingAction(action);
-      setAllGamesChecked(false);
-      setAllGamesModalOpen(true);
-      return;
-    }
-    void executeSendOrSchedule(action, false);
+    void executeSendOrSchedule(action);
   };
 
   const openTestModal = useCallback(async () => {
@@ -717,14 +564,9 @@ function SendComposerContent() {
     setLoadingTestDevices(true);
     try {
       const qs = new URLSearchParams({ limit: '25', status: 'ACTIVE', tokenStatus: 'VALID' });
-      if (targetMode !== 'ALL_GAMES' && targetMode !== 'SPECIFIC_DEVICES' && selectedGameIds.length === 1) {
-        qs.set('gameId', selectedGameIds[0]);
-      }
       const res = await apiFetch<{ items: InstallationItem[] }>(`/installations?${qs.toString()}`);
       setTestDevices(res.items);
-      if (targetMode === 'SPECIFIC_DEVICES' && selectedInstallationIds.length > 0) {
-        setSelectedTestDeviceId(selectedInstallationIds[0]);
-      } else if (res.items.length > 0) {
+      if (res.items.length > 0) {
         setSelectedTestDeviceId(res.items[0].id);
       }
     } catch {
@@ -732,7 +574,7 @@ function SendComposerContent() {
     } finally {
       setLoadingTestDevices(false);
     }
-  }, [validateComposer, targetMode, selectedGameIds, selectedInstallationIds, pushToast]);
+  }, [validateComposer, pushToast]);
 
   const handleSendTest = async () => {
     if (!selectedTestDeviceId) return;
@@ -771,31 +613,10 @@ function SendComposerContent() {
     }
   };
 
-  const toggleMultiGame = (gameId: string) => {
-    setSelectedGameIds((prev) =>
-      prev.includes(gameId) ? prev.filter((id) => id !== gameId) : [...prev, gameId],
-    );
-  };
-
-  const toggleInstallationSelection = (installationId: string) => {
-    setSelectedInstallationIds((prev) =>
-      prev.includes(installationId)
-        ? prev.filter((id) => id !== installationId)
-        : prev.length < 500
-          ? [...prev, installationId]
-          : prev,
-    );
-  };
-
   const previewGameName =
-    targetMode === 'ALL_GAMES'
-      ? `All Eligible Games (${eligibleGames.length})`
-      : targetMode === 'SPECIFIC_DEVICES'
-        ? selectedInstallationIds.length === 1
-          ? specificDevices.find((d) => d.id === selectedInstallationIds[0])?.game.name ||
-            'Selected Device'
-          : `Specific Players (${selectedInstallationIds.length})`
-        : activeSingleGame?.name || 'Selected Game';
+    estimate && estimate.affectedGames.length > 0
+      ? `All Apps (${estimate.affectedGames.length}) · Android & iOS`
+      : 'All Eligible Apps (Android & iOS)';
 
   const activeTypeMeta =
     NOTIFICATION_TYPE_OPTIONS.find((opt) => opt.key === notificationType) ||
@@ -808,7 +629,7 @@ function SendComposerContent() {
     <div>
       <PageHeader
         title="Send Notification"
-        subtitle="Send Normal Text, Image, or Image + Clickable URL notifications to one game, multiple games, specific users, or all eligible games."
+        subtitle="Deliver Normal Text, Image, or Image + Clickable URL notifications automatically to all eligible subscribers across Android & iOS worldwide."
         breadcrumbs={[{ label: 'Overview', href: '/overview' }, { label: 'Send Notification' }]}
         actions={
           <Link href="/history">
@@ -828,378 +649,52 @@ function SendComposerContent() {
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
         {/* LEFT PANE (8 cols): Composer Form */}
         <div className="space-y-5 xl:col-span-8">
-          {/* 1. Target Audience */}
+          {/* 1. Global Audience — All Eligible Subscribers */}
           <Card>
-            <div className="mb-4 flex items-center justify-between gap-2">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
-                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#EEF0FF] text-[#4F46E5]">
-                  <Users className="h-4 w-4" />
+                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#ECFDF3] text-[#15803D]">
+                  <Globe2 className="h-4 w-4" />
                 </span>
-                <h2 className="font-display text-base font-bold text-[#0E1117]">
-                  1. Target Audience
-                </h2>
+                <div>
+                  <h2 className="font-display text-base font-bold text-[#0E1117]">
+                    1. Global Audience — All Eligible Subscribers
+                  </h2>
+                  <p className="text-xs text-[#8E95A9]">
+                    Default recipient configuration applied automatically to every notification campaign.
+                  </p>
+                </div>
               </div>
-              <span className="rounded-full bg-[#F4F5FA] px-3 py-1 text-[11px] font-medium text-[#5D657A]">
-                Strict per-game isolation
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#BBF7D0] bg-[#ECFDF3] px-3 py-1 text-[11px] font-semibold text-[#15803D]">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#15803D]" />
+                Worldwide · All Devices
               </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-[#F4F5FA] p-1.5 sm:grid-cols-3 lg:grid-cols-6">
-              {(
-                [
-                  { key: 'SINGLE_GAME', label: 'One Game' },
-                  { key: 'SELECTED_GAMES', label: 'Multiple Games' },
-                  { key: 'ALL_GAMES', label: 'All Games' },
-                  { key: 'SPECIFIC_DEVICES', label: 'Specific Users' },
-                  { key: 'TOPIC', label: 'Game Topic' },
-                  { key: 'SEGMENT', label: 'Segment' },
-                ] as const
-              ).map((mode) => (
-                <button
-                  key={mode.key}
-                  type="button"
-                  onClick={() => {
-                    setTargetMode(mode.key);
-                    if (
-                      (mode.key === 'SINGLE_GAME' || mode.key === 'TOPIC') &&
-                      selectedGameIds.length !== 1 &&
-                      eligibleGames.length > 0
-                    ) {
-                      setSelectedGameIds([eligibleGames[0].id]);
-                    }
-                  }}
-                  className={`rounded-xl px-2.5 py-2 text-xs font-semibold transition-all cursor-pointer ${
-                    targetMode === mode.key
-                      ? 'bg-white text-[#0E1117] shadow-[0_2px_8px_rgba(15,23,42,0.07)]'
-                      : 'text-[#5D657A] hover:text-[#0E1117]'
-                  }`}
+            {/* Global Policy Summary Strip */}
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+              {GLOBAL_AUDIENCE_POLICY.map((item) => (
+                <div
+                  key={item.label}
+                  className="rounded-2xl border border-[#ECEEF5] bg-[#FAFBFD] px-3.5 py-2.5"
                 >
-                  {mode.label}
-                </button>
+                  <p className="text-[11px] font-medium text-[#8E95A9]">{item.label}</p>
+                  <p className="mt-0.5 text-xs font-semibold text-[#0E1117]">{item.value}</p>
+                </div>
               ))}
             </div>
 
-            {/* Target-Specific Controls */}
-            <div className="mt-4">
-              {(targetMode === 'SINGLE_GAME' || targetMode === 'TOPIC') && (
-                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-                  <div>
-                    <label
-                      htmlFor="send-select-game"
-                      className="mb-1.5 block text-xs font-semibold text-[#5D657A]"
-                    >
-                      Select Game
-                    </label>
-                    <select
-                      id="send-select-game"
-                      name="targetGameId"
-                      value={selectedGameIds[0] || ''}
-                      onChange={(e) => setSelectedGameIds(e.target.value ? [e.target.value] : [])}
-                      className={INPUT_CLS}
-                    >
-                      {eligibleGames.map((g) => (
-                        <option key={g.id} value={g.id}>
-                          {g.name} ({formatNumber(g.activeTokens ?? g.activeTokenCount ?? 0)} active)
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  {targetMode === 'TOPIC' && (
-                    <div>
-                      <label
-                        htmlFor="send-topic-suffix"
-                        className="mb-1.5 block text-xs font-semibold text-[#5D657A]"
-                      >
-                        Game Topic Suffix
-                      </label>
-                      <div className="flex h-10 overflow-hidden rounded-xl border border-[#E2E5F0] bg-[#FAFBFD] focus-within:border-[#8B92F6] focus-within:bg-white focus-within:ring-2 focus-within:ring-[#EEF0FF]">
-                        <span className="flex items-center bg-[#F4F5FA] px-3 font-mono text-[11px] text-[#5D657A]">
-                          {`ess_game_${activeSingleGame?.slug || 'game'}_`}
-                        </span>
-                        <input
-                          id="send-topic-suffix"
-                          name="topicSuffix"
-                          value={topicSuffix}
-                          onChange={(e) => setTopicSuffix(e.target.value)}
-                          placeholder="announcements"
-                          className="w-full bg-transparent px-3 font-mono text-xs text-[#0E1117]"
-                        />
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {(targetMode === 'SELECTED_GAMES' || targetMode === 'SEGMENT') && (
-                <div>
-                  <div className="mb-2 flex items-center justify-between">
-                    <span className="text-xs font-semibold text-[#5D657A]">
-                      Choose Eligible Games ({selectedGameIds.length} selected)
-                    </span>
-                    <div className="flex gap-3">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedGameIds(eligibleGames.map((g) => g.id))}
-                        className="text-xs font-semibold text-[#4F46E5] hover:underline cursor-pointer"
-                      >
-                        Select All
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedGameIds([])}
-                        className="text-xs font-medium text-[#8E95A9] hover:text-[#0E1117] cursor-pointer"
-                      >
-                        Clear
-                      </button>
-                    </div>
-                  </div>
-                  <div className="grid max-h-52 grid-cols-1 gap-2 overflow-y-auto rounded-[18px] border border-[#ECEEF5] bg-[#FAFBFD] p-3 sm:grid-cols-2">
-                    {eligibleGames.map((g) => {
-                      const checked = selectedGameIds.includes(g.id);
-                      return (
-                        <label
-                          key={g.id}
-                          className={`flex cursor-pointer items-center justify-between rounded-2xl border px-3.5 py-2.5 text-xs transition-all ${
-                            checked
-                              ? 'border-[#8B92F6] bg-[#F6F7FF] text-[#0E1117] ring-1 ring-[#E4E6FE]'
-                              : 'border-[#ECEEF5] bg-white text-[#5D657A] hover:border-[#D5DAE8]'
-                          }`}
-                        >
-                          <span className="flex items-center gap-2.5 truncate">
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => toggleMultiGame(g.id)}
-                              className="h-3.5 w-3.5 accent-[#111318]"
-                            />
-                            <span className="truncate font-medium">{g.name}</span>
-                          </span>
-                          <span className="font-mono text-[11px] text-[#8E95A9] tabular-nums">
-                            {formatNumber(g.activeTokens ?? g.activeTokenCount ?? 0)}
-                          </span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {targetMode === 'SPECIFIC_DEVICES' && (
-                <div className="rounded-[20px] border border-[#ECEEF5] bg-[#FAFBFD] p-4">
-                  <div className="mb-3 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-                    <span className="text-xs font-semibold text-[#0E1117]">
-                      Select Specific Registered Devices ({selectedInstallationIds.length} selected)
-                    </span>
-                    <div className="flex items-center gap-3">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setSelectedInstallationIds((prev) =>
-                            Array.from(
-                              new Set([...prev, ...filteredSpecificDevices.map((d) => d.id)]),
-                            ).slice(0, 500),
-                          )
-                        }
-                        className="text-xs font-semibold text-[#4F46E5] hover:underline cursor-pointer"
-                      >
-                        Select Visible
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedInstallationIds([])}
-                        className="text-xs font-medium text-[#8E95A9] hover:text-[#0E1117] cursor-pointer"
-                      >
-                        Clear
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="mb-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                    <div className="relative">
-                      <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#8E95A9]" />
-                      <input
-                        value={specificDeviceSearch}
-                        onChange={(e) => setSpecificDeviceSearch(e.target.value)}
-                        placeholder="Search by device model, game, or version..."
-                        className="h-9 w-full rounded-full border border-[#E2E5F0] bg-white pr-3 pl-9 text-xs text-[#0E1117] focus:border-[#8B92F6] focus:ring-2 focus:ring-[#EEF0FF]"
-                      />
-                    </div>
-                    <select
-                      aria-label="Filter devices by game"
-                      value={specificGameFilter}
-                      onChange={(e) => setSpecificGameFilter(e.target.value)}
-                      className={INPUT_SM_CLS}
-                    >
-                      <option value="">All Targeting-Enabled Games</option>
-                      {eligibleGames.map((g) => (
-                        <option key={g.id} value={g.id}>
-                          {g.name} ({formatNumber(g.activeTokens ?? g.activeTokenCount ?? 0)} active)
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {loadingSpecificDevices ? (
-                    <p className="py-5 text-center text-xs text-[#8E95A9]">
-                      Loading active registered player devices...
-                    </p>
-                  ) : filteredSpecificDevices.length === 0 ? (
-                    <p className="py-5 text-center text-xs text-[#8E95A9]">
-                      No active devices match this filter yet.
-                    </p>
-                  ) : (
-                    <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
-                      {filteredSpecificDevices.map((d) => {
-                        const checked = selectedInstallationIds.includes(d.id);
-                        return (
-                          <label
-                            key={d.id}
-                            className={`flex cursor-pointer items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 text-xs transition-all ${
-                              checked
-                                ? 'border-[#8B92F6] bg-[#F6F7FF] text-[#0E1117] ring-1 ring-[#E4E6FE]'
-                                : 'border-[#ECEEF5] bg-white text-[#5D657A] hover:border-[#D5DAE8]'
-                            }`}
-                          >
-                            <div className="flex min-w-0 items-center gap-2.5">
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                onChange={() => toggleInstallationSelection(d.id)}
-                                className="h-3.5 w-3.5 shrink-0 accent-[#111318]"
-                              />
-                              <div className="min-w-0">
-                                <p className="truncate font-semibold text-[#0E1117]">
-                                  {d.game.name} · {d.deviceModel || 'Mobile Device'}
-                                </p>
-                                <p className="truncate font-mono text-[11px] text-[#8E95A9]">
-                                  {d.fcmTokenMasked} · v{d.appVersion}
-                                </p>
-                              </div>
-                            </div>
-                            <StatusBadge status={d.permissionStatus} />
-                          </label>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {targetMode === 'SEGMENT' && (
-                <div className="mt-4 grid grid-cols-1 gap-3.5 rounded-[20px] border border-[#ECEEF5] bg-[#FAFBFD] p-4 sm:grid-cols-3">
-                  <div>
-                    <label
-                      htmlFor="send-seg-platform"
-                      className="mb-1.5 block text-xs font-semibold text-[#5D657A]"
-                    >
-                      Platform
-                    </label>
-                    <select
-                      id="send-seg-platform"
-                      name="segmentPlatform"
-                      value={segPlatform}
-                      onChange={(e) => setSegPlatform(e.target.value)}
-                      className={INPUT_SM_CLS}
-                    >
-                      <option value="">All Platforms (Android &amp; iOS)</option>
-                      <option value="ANDROID">Android Only</option>
-                      <option value="IOS">iOS Only</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="send-seg-appver"
-                      className="mb-1.5 block text-xs font-semibold text-[#5D657A]"
-                    >
-                      App Version
-                    </label>
-                    <input
-                      id="send-seg-appver"
-                      name="segmentAppVersion"
-                      value={segAppVersion}
-                      onChange={(e) => setSegAppVersion(e.target.value)}
-                      placeholder="e.g. 2.2.5"
-                      className={INPUT_SM_CLS}
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-[#5D657A]">Locale</label>
-                    <input
-                      value={segLocale}
-                      onChange={(e) => setSegLocale(e.target.value)}
-                      placeholder="e.g. en-IN or hi-IN"
-                      className={INPUT_SM_CLS}
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-[#5D657A]">
-                      Country (2-letter)
-                    </label>
-                    <input
-                      maxLength={2}
-                      value={segCountry}
-                      onChange={(e) => setSegCountry(e.target.value)}
-                      placeholder="IN"
-                      className={`${INPUT_SM_CLS} uppercase`}
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-[#5D657A]">
-                      Permission Status
-                    </label>
-                    <select
-                      value={segPermission}
-                      onChange={(e) => setSegPermission(e.target.value)}
-                      className={INPUT_SM_CLS}
-                    >
-                      <option value="">Any</option>
-                      <option value="GRANTED">Granted</option>
-                      <option value="DENIED">Denied</option>
-                      <option value="UNKNOWN">Unknown</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-[#5D657A]">
-                      Active Within (Days)
-                    </label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={365}
-                      value={segActiveDays}
-                      onChange={(e) => setSegActiveDays(e.target.value)}
-                      placeholder="e.g. 7"
-                      className={INPUT_SM_CLS}
-                    />
-                  </div>
-                </div>
-              )}
-
-              {targetMode === 'ALL_GAMES' && (
-                <div className="rounded-[20px] border border-[#FDE8C0] bg-[#FFF8EB] p-4 text-xs text-[#92400E]">
-                  <p className="font-semibold">
-                    All-Games Broadcast covers {eligibleGames.length} targeting-enabled titles.
-                  </p>
-                  <p className="mt-1 leading-relaxed">
-                    {disabledGames.length} paused/draft games (
-                    {disabledGames.map((d) => d.name).join(', ')}) are automatically excluded. You
-                    will review the full affected game list in a confirmation modal before sending.
-                  </p>
-                </div>
-              )}
-            </div>
-
-            {/* Live Audience Estimate Banner */}
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[20px] border border-[#DCE0FE] bg-[#F6F7FF] px-5 py-3.5">
+            {/* Live Active Push Subscribers Banner */}
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[20px] border border-[#DCE0FE] bg-[#F6F7FF] px-5 py-4">
               <div>
-                <p className="text-xs font-semibold text-[#0E1117]">Estimated Target Audience</p>
+                <p className="text-xs font-semibold text-[#0E1117]">Active Push Subscribers</p>
                 {estimateError ? (
                   <p className="mt-0.5 text-xs text-[#DC2626]">{estimateError}</p>
                 ) : (
                   <p className="mt-0.5 text-xs text-[#4F46E5]">
                     {estimating
-                      ? 'Calculating verified eligible installations...'
-                      : `${estimate?.affectedGames.length || 0} game(s) verified`}
+                      ? 'Counting active Android & iOS subscribers worldwide...'
+                      : `All ${estimate?.affectedGames.length || 0} applications included · No targeting, segmentation, or geographic limits`}
                   </p>
                 )}
               </div>
@@ -1207,8 +702,62 @@ function SendComposerContent() {
                 <p className="font-display text-2xl leading-none font-bold text-[#0E1117] tabular-nums">
                   {estimating ? '…' : formatNumber(estimate?.totalEstimatedInstallations ?? 0)}
                 </p>
-                <p className="mt-1 text-[11px] font-medium text-[#5D657A]">eligible installations</p>
+                <p className="mt-1 text-[11px] font-medium text-[#5D657A]">
+                  ready to receive push
+                </p>
               </div>
+            </div>
+
+            {/* Honest Subscribers vs Store Downloads Note + Read-Only App Breakdown */}
+            <div className="mt-3.5 flex flex-col gap-2.5 rounded-2xl border border-[#ECEEF5] bg-white px-4 py-3 text-xs text-[#5D657A]">
+              <p className="leading-relaxed">
+                <strong className="text-[#0E1117]">Automatic delivery coverage:</strong> Every installed
+                Android and iOS device with an active push subscription worldwide is included automatically.
+                Store downloads are tracked separately in{' '}
+                <Link href="/analytics" className="font-semibold text-[#4F46E5] hover:underline">
+                  Analytics
+                </Link>{' '}
+                — devices that uninstalled the app, turned off notification permission, or have expired push
+                subscriptions are cleaned up automatically so delivery stays accurate.
+              </p>
+
+              {estimate && estimate.affectedGames.length > 0 && (
+                <div className="border-t border-[#F1F3F9] pt-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowAppsBreakdown((prev) => !prev)}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0E1117] hover:text-[#4F46E5] cursor-pointer"
+                  >
+                    {showAppsBreakdown ? (
+                      <>
+                        <ChevronUp className="h-3.5 w-3.5" /> Hide included applications (
+                        {estimate.affectedGames.length})
+                      </>
+                    ) : (
+                      <>
+                        <ChevronDown className="h-3.5 w-3.5" /> View included applications (
+                        {estimate.affectedGames.length})
+                      </>
+                    )}
+                  </button>
+                  {showAppsBreakdown && (
+                    <div className="mt-2.5 flex flex-wrap gap-1.5">
+                      {estimate.affectedGames.map((g) => (
+                        <span
+                          key={g.gameId}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-[#ECEEF5] bg-[#FAFBFD] px-3 py-1 text-[11.5px] text-[#0E1117]"
+                        >
+                          <CheckCircle2 className="h-3 w-3 text-[#15803D]" />
+                          <span>{g.name}</span>
+                          <span className="font-mono text-[11px] text-[#8E95A9] tabular-nums">
+                            ({formatNumber(g.estimatedInstallations)})
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </Card>
 
@@ -1915,7 +1464,10 @@ function SendComposerContent() {
 
             {/* Pillio Summary Strip */}
             <div className="mt-4 flex items-center justify-between border-t border-[#F1F3F9] pt-4 text-xs">
-              <span className="text-[#8E95A9]">Estimated Reach</span>
+              <div>
+                <span className="block font-medium text-[#5D657A]">Active Subscribers</span>
+                <span className="text-[11px] text-[#8E95A9]">Android &amp; iOS · Worldwide</span>
+              </div>
               <span className="font-display text-lg font-bold text-[#0E1117] tabular-nums">
                 {estimating ? '…' : formatNumber(estimate?.totalEstimatedInstallations ?? 0)}
               </span>
@@ -1930,7 +1482,7 @@ function SendComposerContent() {
                   disabled={!hasPermission('campaigns:send')}
                   onClick={() => handlePrimarySubmit('send')}
                 >
-                  <Send className="h-4 w-4" /> Send Immediately <ArrowUpRight className="h-4 w-4" />
+                  <Send className="h-4 w-4" /> Send to All Subscribers <ArrowUpRight className="h-4 w-4" />
                 </Button>
               ) : (
                 <Button
@@ -1939,7 +1491,7 @@ function SendComposerContent() {
                   disabled={!hasPermission('schedules:write')}
                   onClick={() => handlePrimarySubmit('schedule')}
                 >
-                  <CalendarClock className="h-4 w-4" /> Schedule Campaign{' '}
+                  <CalendarClock className="h-4 w-4" /> Schedule for All Subscribers{' '}
                   <ArrowUpRight className="h-4 w-4" />
                 </Button>
               )}
@@ -1960,69 +1512,6 @@ function SendComposerContent() {
           </Card>
         </div>
       </div>
-
-      {/* Mandatory All-Games Confirmation Modal */}
-      <Modal
-        open={allGamesModalOpen}
-        onClose={() => setAllGamesModalOpen(false)}
-        title="Confirm All-Games Broadcast"
-        description="Review every affected game and estimated installation count before proceeding."
-        maxWidth="max-w-xl"
-      >
-        <div className="space-y-4">
-          <div className="flex items-start gap-2.5 rounded-2xl border border-[#FDE8C0] bg-[#FFF8EB] p-4 text-xs text-[#92400E]">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>
-              This <strong>{activeTypeMeta.label}</strong> campaign will target{' '}
-              <strong>{estimate?.affectedGames.length ?? 0} games</strong> and an estimated{' '}
-              <strong>{formatNumber(estimate?.totalEstimatedInstallations ?? 0)} installations</strong>.
-            </span>
-          </div>
-
-          <div className="max-h-52 overflow-y-auto rounded-[18px] border border-[#ECEEF5] bg-[#FAFBFD] p-3.5">
-            <div className="flex flex-wrap gap-1.5">
-              {estimate?.affectedGames.map((g) => (
-                <span
-                  key={g.gameId}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-[#ECEEF5] bg-white px-3 py-1 text-xs text-[#0E1117]"
-                >
-                  <CheckCircle2 className="h-3 w-3 text-[#15803D]" />
-                  {g.name}
-                  <span className="font-mono text-[11px] text-[#8E95A9]">
-                    ({formatNumber(g.estimatedInstallations)})
-                  </span>
-                </span>
-              ))}
-            </div>
-          </div>
-
-          <label className="flex cursor-pointer items-start gap-2.5 rounded-2xl border border-[#E2E5F0] bg-white p-3.5 text-xs text-[#0E1117]">
-            <input
-              type="checkbox"
-              checked={allGamesChecked}
-              onChange={(e) => setAllGamesChecked(e.target.checked)}
-              className="mt-0.5 h-4 w-4 accent-[#111318]"
-            />
-            <span>
-              I confirm I have reviewed the affected games list and want to{' '}
-              {pendingAction === 'send' ? 'send this notification now' : 'schedule this campaign'}.
-            </span>
-          </label>
-
-          <div className="flex justify-end gap-2">
-            <Button variant="secondary" onClick={() => setAllGamesModalOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              disabled={!allGamesChecked}
-              loading={submitting}
-              onClick={() => void executeSendOrSchedule(pendingAction, true)}
-            >
-              {pendingAction === 'send' ? 'Confirm & Send to All Games' : 'Confirm & Schedule'}
-            </Button>
-          </div>
-        </div>
-      </Modal>
 
       {/* Recent Notification History Snapshot directly on /send */}
       {recentHistory.length > 0 && (
@@ -2128,7 +1617,7 @@ function SendComposerContent() {
                         <button
                           type="button"
                           title="Duplicate into composer"
-                          onClick={() => void applyDuplicateCampaign(row.id, eligibleGames)}
+                          onClick={() => void applyDuplicateCampaign(row.id)}
                           className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[#ECEEF5] bg-white text-[#5D657A] transition-colors hover:border-[#8B92F6] hover:bg-[#EEF0FF] hover:text-[#4F46E5] cursor-pointer"
                         >
                           <Copy className="h-3.5 w-3.5" />

@@ -61,8 +61,9 @@ export class SegmentFilterDto {
 }
 
 export class EstimateTargetDto {
+  @IsOptional()
   @IsEnum(CampaignTargetMode)
-  targetMode!: CampaignTargetMode;
+  targetMode?: CampaignTargetMode;
 
   @IsOptional()
   @IsArray()
@@ -148,8 +149,9 @@ export class CreateCampaignDto {
   @IsEnum(CampaignPriority)
   priority?: CampaignPriority;
 
+  @IsOptional()
   @IsEnum(CampaignTargetMode)
-  targetMode!: CampaignTargetMode;
+  targetMode?: CampaignTargetMode;
 
   @IsOptional()
   @IsArray()

@@ -38,6 +38,8 @@ interface FanoutJobData {
 }
 
 const MAX_TRANSIENT_ATTEMPTS = 4; // 1 initial + up to 3 retries
+const PREFLIGHT_DRY_RUN_MAX_RECIPIENTS = 2500;
+const TOKEN_HYGIENE_INTERVAL_MS = 4 * 60 * 60 * 1000; // 4 hours
 
 @Injectable()
 export class DeliveryService implements OnModuleInit, OnModuleDestroy {
@@ -47,6 +49,8 @@ export class DeliveryService implements OnModuleInit, OnModuleDestroy {
   private fanoutWorker: Worker<FanoutJobData> | null = null;
   private workerConnections: Redis[] = [];
   private reconcilerTimer: NodeJS.Timeout | null = null;
+  private hygieneTimer: NodeJS.Timeout | null = null;
+  private initialHygieneTimeout: NodeJS.Timeout | null = null;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -188,6 +192,27 @@ export class DeliveryService implements OnModuleInit, OnModuleDestroy {
         });
       }, 60_000);
       this.reconcilerTimer.unref();
+
+      // Periodic silent FCM validate_only hygiene sweep (prunes uninstalled devices proactively)
+      this.hygieneTimer = setInterval(() => {
+        this.sweepStaleInstallations().catch((err) => {
+          appLogger.error(
+            { err: err instanceof Error ? err.message : String(err) },
+            'Scheduled FCM token hygiene sweep failed',
+          );
+        });
+      }, TOKEN_HYGIENE_INTERVAL_MS);
+      this.hygieneTimer.unref();
+
+      this.initialHygieneTimeout = setTimeout(() => {
+        this.sweepStaleInstallations().catch((err) => {
+          appLogger.warn(
+            { err: err instanceof Error ? err.message : String(err) },
+            'Startup FCM token hygiene sweep skipped',
+          );
+        });
+      }, 90_000);
+      this.initialHygieneTimeout.unref();
     }
   }
 
@@ -195,6 +220,14 @@ export class DeliveryService implements OnModuleInit, OnModuleDestroy {
     if (this.reconcilerTimer) {
       clearInterval(this.reconcilerTimer);
       this.reconcilerTimer = null;
+    }
+    if (this.hygieneTimer) {
+      clearInterval(this.hygieneTimer);
+      this.hygieneTimer = null;
+    }
+    if (this.initialHygieneTimeout) {
+      clearTimeout(this.initialHygieneTimeout);
+      this.initialHygieneTimeout = null;
     }
     await this.schedulerWorker?.close().catch(() => undefined);
     await this.fanoutWorker?.close().catch(() => undefined);
@@ -546,6 +579,8 @@ export class DeliveryService implements OnModuleInit, OnModuleDestroy {
               )
             : null;
 
+        let preFlightCheckedCount = 0;
+
         for (const target of campaign.targets) {
           if (await this.isCampaignCancelled(campaign.id)) break;
           const activeAppIds = target.game.firebaseLinks
@@ -586,8 +621,30 @@ export class DeliveryService implements OnModuleInit, OnModuleDestroy {
               }
             }
 
+            // Pre-send silent FCM validate_only check prunes already-uninstalled/invalid
+            // devices BEFORE creating delivery rows (bounded to avoid doubling RPCs at massive scale).
+            let prunedIds = new Set<string>();
+            if (
+              this.firebaseMessaging.canRunDryRunValidation() &&
+              preFlightCheckedCount < PREFLIGHT_DRY_RUN_MAX_RECIPIENTS &&
+              resolvedByInstId.size > 0
+            ) {
+              prunedIds = await this.pruneStaleTargetsViaDryRun(resolvedByInstId);
+              preFlightCheckedCount += resolvedByInstId.size;
+              if (prunedIds.size > 0) {
+                appLogger.info(
+                  {
+                    campaignId: campaign.id,
+                    gameId: target.gameId,
+                    prunedCount: prunedIds.size,
+                  },
+                  'Pre-send silent FCM hygiene pruned uninstalled/invalid subscriptions before delivery.',
+                );
+              }
+            }
+
             const deliveryRowsInput = batch
-              .filter((inst) => resolvedByInstId.has(inst.id))
+              .filter((inst) => resolvedByInstId.has(inst.id) && !prunedIds.has(inst.id))
               .map((inst) => ({
                 deliveryKey: `${campaign.id}:${inst.id}:0`,
                 campaignId: campaign.id,
@@ -670,6 +727,177 @@ export class DeliveryService implements OnModuleInit, OnModuleDestroy {
       throw err;
     } finally {
       await this.redisService.releaseLock(lockKey);
+    }
+  }
+
+  /**
+   * Silently validates a resolved batch against FCM HTTP v1 `validate_only: true`,
+   * marking strictly confirmed UNREGISTERED/INVALID installations in PostgreSQL
+   * without sending any visible notification to devices.
+   */
+  private async pruneStaleTargetsViaDryRun(
+    resolvedByInstId: Map<
+      string,
+      {
+        channel: DeliveryChannel;
+        identifierType: 'FID' | 'FCM_TOKEN';
+        identifier: string;
+        identifierHash: string;
+      }
+    >,
+  ): Promise<Set<string>> {
+    const prunedIds = new Set<string>();
+    const fidEntries: Array<{ installationId: string; identifier: string; identifierHash: string }> =
+      [];
+    const tokenEntries: Array<{ installationId: string; identifier: string; identifierHash: string }> =
+      [];
+
+    for (const [installationId, info] of resolvedByInstId.entries()) {
+      const entry = {
+        installationId,
+        identifier: info.identifier,
+        identifierHash: info.identifierHash,
+      };
+      if (info.identifierType === 'FID') {
+        fidEntries.push(entry);
+      } else {
+        tokenEntries.push(entry);
+      }
+    }
+
+    const dbUpdates: Prisma.PrismaPromise<unknown>[] = [];
+
+    if (fidEntries.length > 0) {
+      const results = await this.firebaseMessaging.validateFidMulticast(
+        fidEntries.map((e) => e.identifier),
+      );
+      for (let i = 0; i < fidEntries.length; i++) {
+        const res = results[i];
+        if (res && !res.success && res.failureClass === 'PERMANENT_TOKEN' && res.tokenInvalidationStatus) {
+          const item = fidEntries[i];
+          prunedIds.add(item.installationId);
+          dbUpdates.push(
+            this.prisma.deviceInstallation.updateMany({
+              where: {
+                id: item.installationId,
+                firebaseInstallationIdHash: item.identifierHash,
+              },
+              data: { tokenStatus: res.tokenInvalidationStatus },
+            }),
+          );
+        }
+      }
+    }
+
+    if (tokenEntries.length > 0) {
+      const results = await this.firebaseMessaging.validateTokenMulticast(
+        tokenEntries.map((e) => e.identifier),
+      );
+      for (let i = 0; i < tokenEntries.length; i++) {
+        const res = results[i];
+        if (res && !res.success && res.failureClass === 'PERMANENT_TOKEN' && res.tokenInvalidationStatus) {
+          const item = tokenEntries[i];
+          prunedIds.add(item.installationId);
+          dbUpdates.push(
+            this.prisma.deviceInstallation.updateMany({
+              where: {
+                id: item.installationId,
+                fcmTokenHash: item.identifierHash,
+              },
+              data: { tokenStatus: res.tokenInvalidationStatus },
+            }),
+          );
+        }
+      }
+    }
+
+    if (dbUpdates.length > 0) {
+      await this.prisma.$transaction(dbUpdates);
+    }
+
+    return prunedIds;
+  }
+
+  /**
+   * Periodic silent FCM validate_only sweep across active VALID subscriptions.
+   * Keeps subscriber counts accurate and eliminates avoidable failures on future campaigns.
+   */
+  async sweepStaleInstallations(): Promise<{ checked: number; pruned: number }> {
+    if (!this.firebaseMessaging.canRunDryRunValidation()) {
+      return { checked: 0, pruned: 0 };
+    }
+
+    const locked = await this.redisService.acquireLock('hygiene:tokens', 300);
+    if (!locked) {
+      return { checked: 0, pruned: 0 };
+    }
+
+    let checked = 0;
+    let pruned = 0;
+    try {
+      let cursorId: string | undefined;
+      while (true) {
+        const batch = await this.prisma.deviceInstallation.findMany({
+          where: {
+            deletedAt: null,
+            status: 'ACTIVE',
+            tokenStatus: 'VALID',
+          },
+          orderBy: { id: 'asc' },
+          take: FCM_MULTICAST_BATCH_SIZE,
+          ...(cursorId ? { cursor: { id: cursorId }, skip: 1 } : {}),
+          select: {
+            id: true,
+            identifierType: true,
+            fcmToken: true,
+            fcmTokenCiphertext: true,
+            fcmTokenHash: true,
+            firebaseInstallationIdCiphertext: true,
+            firebaseInstallationIdHash: true,
+          },
+        });
+
+        if (batch.length === 0) break;
+        cursorId = batch[batch.length - 1].id;
+
+        const resolvedByInstId = new Map<
+          string,
+          {
+            channel: DeliveryChannel;
+            identifierType: 'FID' | 'FCM_TOKEN';
+            identifier: string;
+            identifierHash: string;
+          }
+        >();
+        for (const inst of batch) {
+          const targetInfo = this.resolveDecryptedPushTarget(inst);
+          if (targetInfo) {
+            resolvedByInstId.set(inst.id, targetInfo);
+          }
+        }
+
+        if (resolvedByInstId.size > 0) {
+          checked += resolvedByInstId.size;
+          const prunedIds = await this.pruneStaleTargetsViaDryRun(resolvedByInstId);
+          pruned += prunedIds.size;
+        }
+
+        if (batch.length < FCM_MULTICAST_BATCH_SIZE) break;
+      }
+
+      if (pruned > 0) {
+        appLogger.info(
+          { checked, pruned },
+          'Periodic silent FCM hygiene sweep pruned uninstalled/invalid subscriptions.',
+        );
+        this.realtimeAnalytics.publish({
+          eventType: 'installation.updated',
+          summary: `Background hygiene pruned ${pruned} uninstalled subscription(s)`,
+        });
+      }
+      return { checked, pruned };
+    } finally {
+      await this.redisService.releaseLock('hygiene:tokens');
     }
   }
 

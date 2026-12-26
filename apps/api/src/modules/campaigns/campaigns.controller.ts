@@ -37,6 +37,19 @@ export class CampaignsController {
     return this.campaignsService.estimate(dto);
   }
 
+  @Post('hygiene-sweep')
+  @RequirePermissions('devices:manage')
+  runHygieneSweep(
+    @CurrentAdmin() admin: AuthenticatedAdmin,
+    @Req() req: Request & { requestId?: string },
+  ) {
+    return this.campaignsService.runHygieneSweep(admin, {
+      ip: getTrustedClientIp(req),
+      ua: String(req.headers['user-agent'] || ''),
+      requestId: req.requestId,
+    });
+  }
+
   @Post()
   @RequirePermissions('campaigns:write')
   create(

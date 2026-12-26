@@ -184,7 +184,7 @@ export class CampaignsService {
 
   async estimate(dto: EstimateTargetDto) {
     return this.targetingService.resolveAndEstimate({
-      targetMode: dto.targetMode,
+      targetMode: dto.targetMode ?? CampaignTargetMode.ALL_GAMES,
       gameIds: dto.gameIds,
       targetInstallationIds: dto.targetInstallationIds,
       topicName: dto.topicName,
@@ -232,13 +232,14 @@ export class CampaignsService {
       }
     }
 
+    const effectiveTargetMode = dto.targetMode ?? CampaignTargetMode.ALL_GAMES;
     const uniqueInstallIds =
-      dto.targetMode === CampaignTargetMode.SPECIFIC_DEVICES
+      effectiveTargetMode === CampaignTargetMode.SPECIFIC_DEVICES
         ? Array.from(new Set(dto.targetInstallationIds || []))
         : undefined;
 
     const resolvedTarget = await this.targetingService.resolveAndEstimate({
-      targetMode: dto.targetMode,
+      targetMode: effectiveTargetMode,
       gameIds: dto.gameIds,
       targetInstallationIds: uniqueInstallIds,
       topicName: dto.topicName,
@@ -263,7 +264,7 @@ export class CampaignsService {
           customDataJson: validated.customData as Prisma.InputJsonValue,
           language: dto.language?.trim() || 'en',
           priority: dto.priority ?? CampaignPriority.HIGH,
-          targetMode: dto.targetMode,
+          targetMode: effectiveTargetMode,
           segmentFilterJson: dto.segmentFilter
             ? (dto.segmentFilter as unknown as Prisma.InputJsonValue)
             : Prisma.JsonNull,
@@ -1327,5 +1328,22 @@ export class CampaignsService {
       ...result,
       campaign: await this.findById(id),
     };
+  }
+
+  async runHygieneSweep(admin: AuthenticatedAdmin, meta: RequestMeta) {
+    const result = await this.deliveryService.sweepStaleInstallations();
+    await this.auditService.log({
+      actorAdminId: admin.id,
+      actorEmail: admin.email,
+      actorRole: admin.role,
+      action: 'SUBSCRIPTION_HYGIENE_SWEEP',
+      resourceType: 'device_installation',
+      resourceId: 'global-hygiene-sweep',
+      afterJson: result,
+      ip: meta.ip,
+      userAgent: meta.ua,
+      requestId: meta.requestId,
+    });
+    return result;
   }
 }

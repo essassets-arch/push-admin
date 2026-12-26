@@ -1418,6 +1418,9 @@ export class AnalyticsService {
       LEFT JOIN device_installations i ON i.id = d.installation_id
       WHERE d.created_at >= ${from}
         AND d.created_at <= ${to}
+        AND NOT EXISTS (
+          SELECT 1 FROM notification_deliveries r WHERE r.retry_of_delivery_id = d.id
+        )
         ${gameDeliveryFilter}
         ${platformDeliveryFilter}
       GROUP BY 1
@@ -1659,22 +1662,71 @@ export class AnalyticsService {
     const allMatchingIds = matchingCampaignIdsRaw.map((c) => c.id);
     const pagedIds = pagedCampaigns.map((c) => c.id);
 
-    // Aggregate pending/failure classes and deduplicated engagement across matching campaigns
-    const [allDeliveryStatusGroups, pagedDeliveryStatusGroups, allEventAgg, pagedEventAgg] =
+    // Aggregate latest (non-superseded) pending/failure classes and deduplicated engagement
+    const [allDeliveryAggRows, pagedDeliveryAggRows, allEventAgg, pagedEventAgg] =
       await Promise.all([
         allMatchingIds.length
-          ? this.prisma.notificationDelivery.groupBy({
-              by: ['status'],
-              where: { campaignId: { in: allMatchingIds } },
-              _count: { _all: true },
-            })
+          ? this.prisma.$queryRaw<
+              Array<{
+                pending_count: bigint;
+                failed_retryable: bigint;
+                failed_permanent: bigint;
+                failed_uninstalled: bigint;
+                failed_config: bigint;
+              }>
+            >(Prisma.sql`
+              SELECT
+                COUNT(*) FILTER (WHERE d.status IN ('QUEUED', 'SUBMITTED')) AS pending_count,
+                COUNT(*) FILTER (WHERE d.status = 'FAILED_TRANSIENT') AS failed_retryable,
+                COUNT(*) FILTER (WHERE d.status = 'FAILED_PERMANENT') AS failed_permanent,
+                COUNT(*) FILTER (
+                  WHERE d.status = 'FAILED_PERMANENT'
+                    AND (
+                      LOWER(COALESCE(d.error_code, '')) LIKE '%not-registered%'
+                      OR LOWER(COALESCE(d.error_code, '')) LIKE '%unregistered%'
+                      OR LOWER(COALESCE(d.error_code, '')) LIKE '%not-found%'
+                      OR LOWER(COALESCE(d.error_code, '')) LIKE '%invalid-registration-token%'
+                      OR LOWER(COALESCE(d.error_code, '')) LIKE '%invalid-fid%'
+                    )
+                ) AS failed_uninstalled,
+                COUNT(*) FILTER (
+                  WHERE d.status = 'FAILED_PERMANENT'
+                    AND NOT (
+                      LOWER(COALESCE(d.error_code, '')) LIKE '%not-registered%'
+                      OR LOWER(COALESCE(d.error_code, '')) LIKE '%unregistered%'
+                      OR LOWER(COALESCE(d.error_code, '')) LIKE '%not-found%'
+                      OR LOWER(COALESCE(d.error_code, '')) LIKE '%invalid-registration-token%'
+                      OR LOWER(COALESCE(d.error_code, '')) LIKE '%invalid-fid%'
+                    )
+                ) AS failed_config
+              FROM notification_deliveries d
+              WHERE d.campaign_id = ANY(${allMatchingIds}::uuid[])
+                AND NOT EXISTS (
+                  SELECT 1 FROM notification_deliveries r WHERE r.retry_of_delivery_id = d.id
+                )
+            `)
           : Promise.resolve([]),
         pagedIds.length
-          ? this.prisma.notificationDelivery.groupBy({
-              by: ['campaignId', 'status'],
-              where: { campaignId: { in: pagedIds } },
-              _count: { _all: true },
-            })
+          ? this.prisma.$queryRaw<
+              Array<{
+                campaign_id: string;
+                pending_count: bigint;
+                failed_retryable: bigint;
+                failed_permanent: bigint;
+              }>
+            >(Prisma.sql`
+              SELECT
+                d.campaign_id::text AS campaign_id,
+                COUNT(*) FILTER (WHERE d.status IN ('QUEUED', 'SUBMITTED')) AS pending_count,
+                COUNT(*) FILTER (WHERE d.status = 'FAILED_TRANSIENT') AS failed_retryable,
+                COUNT(*) FILTER (WHERE d.status = 'FAILED_PERMANENT') AS failed_permanent
+              FROM notification_deliveries d
+              WHERE d.campaign_id = ANY(${pagedIds}::uuid[])
+                AND NOT EXISTS (
+                  SELECT 1 FROM notification_deliveries r WHERE r.retry_of_delivery_id = d.id
+                )
+              GROUP BY d.campaign_id
+            `)
           : Promise.resolve([]),
         allMatchingIds.length
           ? this.prisma.$queryRaw<
@@ -1733,16 +1785,13 @@ export class AnalyticsService {
           : Promise.resolve([]),
       ]);
 
-    let pendingNotifications = 0;
-    let failedRetryable = 0;
-    let failedPermanent = 0;
-    for (const g of allDeliveryStatusGroups) {
-      if (g.status === DeliveryStatus.QUEUED || g.status === DeliveryStatus.SUBMITTED) {
-        pendingNotifications += g._count._all;
-      }
-      if (g.status === DeliveryStatus.FAILED_TRANSIENT) failedRetryable += g._count._all;
-      if (g.status === DeliveryStatus.FAILED_PERMANENT) failedPermanent += g._count._all;
-    }
+    const delAgg = allDeliveryAggRows[0];
+    const pendingNotifications = delAgg ? Number(delAgg.pending_count) : 0;
+    const failedRetryable = delAgg ? Number(delAgg.failed_retryable) : 0;
+    const failedPermanent = delAgg ? Number(delAgg.failed_permanent) : 0;
+    const failedUninstalled = delAgg ? Number(delAgg.failed_uninstalled) : 0;
+    const failedConfig = delAgg ? Number(delAgg.failed_config) : 0;
+    const failedDeliveryErrors = failedRetryable + failedConfig;
 
     const evtSum = allEventAgg[0];
     const confirmedDelivered = evtSum ? Number(evtSum.confirmed_delivered) : 0;
@@ -1762,18 +1811,12 @@ export class AnalyticsService {
       string,
       { pending: number; retryableFailed: number; permanentFailed: number }
     >();
-    for (const g of pagedDeliveryStatusGroups) {
-      const b = pagedDeliveryMap.get(g.campaignId) ?? {
-        pending: 0,
-        retryableFailed: 0,
-        permanentFailed: 0,
-      };
-      if (g.status === DeliveryStatus.QUEUED || g.status === DeliveryStatus.SUBMITTED) {
-        b.pending += g._count._all;
-      }
-      if (g.status === DeliveryStatus.FAILED_TRANSIENT) b.retryableFailed += g._count._all;
-      if (g.status === DeliveryStatus.FAILED_PERMANENT) b.permanentFailed += g._count._all;
-      pagedDeliveryMap.set(g.campaignId, b);
+    for (const g of pagedDeliveryAggRows) {
+      pagedDeliveryMap.set(g.campaign_id, {
+        pending: Number(g.pending_count),
+        retryableFailed: Number(g.failed_retryable),
+        permanentFailed: Number(g.failed_permanent),
+      });
     }
 
     const pagedEvtMap = new Map(
@@ -1924,6 +1967,8 @@ export class AnalyticsService {
         failedNotifications,
         failedRetryable,
         failedPermanent,
+        failedUninstalled,
+        failedDeliveryErrors,
         deliveryRatePct: pct(successfullySent, totalSubmitted),
         confirmedDeliveryRatePct:
           confirmedDelivered > 0 ? pct(confirmedDelivered, successfullySent) : null,
