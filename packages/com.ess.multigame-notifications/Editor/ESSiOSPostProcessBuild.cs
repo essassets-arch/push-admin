@@ -14,9 +14,12 @@ namespace ESS.MultiGameNotifications.Editor
     /// Automatically configures exported Xcode projects for ESS Multi-Game Push Notifications on iOS:
     /// 1. Embeds the game's verified `Assets/Plugins/iOS/GoogleService-Info.plist` into the Unity-iPhone app target.
     /// 2. Adds `UIBackgroundModes -> remote-notification` to `Info.plist`.
-    /// 3. Adds Push Notifications + Background Modes entitlements and `-ObjC` linker flag.
-    /// 4. Idempotently ensures `Firebase/Messaging` and `Firebase/AppCheck` pods are declared in `Podfile`.
-    /// Preserves all existing AdMob, Analytics, IAP, and game Xcode customizations cleanly.
+    /// 3. Safely MERGES `aps-environment` (Push Notifications) and `com.apple.developer.devicecheck.appattest-environment`
+    ///    into any EXISTING `CODE_SIGN_ENTITLEMENTS` file (e.g. `Unity-iPhone/CarromClash.entitlements`) without
+    ///    disturbing existing Sign in with Apple or Associated Domains entitlements.
+    /// 4. Links `UserNotifications.framework` &amp; `DeviceCheck.framework` and adds `-ObjC`.
+    /// 5. Idempotently injects `pod 'FirebaseMessaging'` and `pod 'FirebaseAppCheck'` into `Podfile`
+    ///    while preserving existing AdMob / UMP / Unity Ads pods.
     /// </summary>
     public static class ESSiOSPostProcessBuild
     {
@@ -46,9 +49,13 @@ namespace ESS.MultiGameNotifications.Editor
             string mainTargetGuid = proj.GetUnityMainTargetGuid();
             string frameworkTargetGuid = proj.GetUnityFrameworkTargetGuid();
 
-            // 1. Link UserNotifications.framework & ensure -ObjC for Firebase categories
+            // 1. Link UserNotifications & DeviceCheck frameworks + ensure -ObjC for Firebase Obj-C categories
             proj.AddFrameworkToProject(frameworkTargetGuid, "UserNotifications.framework", false);
+            proj.AddFrameworkToProject(mainTargetGuid, "UserNotifications.framework", false);
+            proj.AddFrameworkToProject(frameworkTargetGuid, "DeviceCheck.framework", false);
+            proj.AddFrameworkToProject(mainTargetGuid, "DeviceCheck.framework", false);
             proj.AddBuildProperty(mainTargetGuid, "OTHER_LDFLAGS", "-ObjC");
+            proj.AddBuildProperty(frameworkTargetGuid, "OTHER_LDFLAGS", "-ObjC");
 
             if (!string.IsNullOrWhiteSpace(settings.AppleTeamId))
             {
@@ -72,6 +79,13 @@ namespace ESS.MultiGameNotifications.Editor
             else
             {
                 Debug.LogWarning("[ESS.Notifications.iOS] Assets/Plugins/iOS/GoogleService-Info.plist not found. Add the game's Firebase iOS config before archiving.");
+            }
+
+            // Detect existing CODE_SIGN_ENTITLEMENTS BEFORE writing so we never overwrite game-specific entitlements
+            string existingEntitlementsRel = proj.GetBuildPropertyForAnyConfig(mainTargetGuid, "CODE_SIGN_ENTITLEMENTS");
+            if (!string.IsNullOrWhiteSpace(existingEntitlementsRel))
+            {
+                existingEntitlementsRel = existingEntitlementsRel.Trim().Trim('"');
             }
 
             proj.WriteToFile(pbxPath);
@@ -105,22 +119,56 @@ namespace ESS.MultiGameNotifications.Editor
                 plist.WriteToFile(infoPlistPath);
             }
 
-            // 4. Add Push Notifications & Background Modes capabilities to entitlements
+            // 4. Safely merge Push Notifications & App Attest entitlements into existing or new .entitlements file
+            string apsEnv = EditorUserBuildSettings.development ? "development" : "production";
             try
             {
-                string entitlementsRelPath = "Unity-iPhone/Unity-iPhone.entitlements";
-                var capManager = new ProjectCapabilityManager(pbxPath, entitlementsRelPath, targetGuid: mainTargetGuid);
-                capManager.AddPushNotifications(EditorUserBuildSettings.development);
-                capManager.AddBackgroundModes(BackgroundModesOptions.RemoteNotifications);
-                capManager.WriteToFile();
-                Debug.Log("[ESS.Notifications.iOS] Enabled Push Notifications & Remote Notifications capabilities.");
+                if (!string.IsNullOrWhiteSpace(existingEntitlementsRel))
+                {
+                    string entFullPath = Path.Combine(pathToBuiltProject, existingEntitlementsRel.Replace('/', Path.DirectorySeparatorChar));
+                    var entDoc = new PlistDocument();
+                    if (File.Exists(entFullPath))
+                    {
+                        entDoc.ReadFromFile(entFullPath);
+                    }
+                    else
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(entFullPath));
+                    }
+
+                    entDoc.root.SetString("aps-environment", apsEnv);
+                    if (settings.EnableAppleAppCheck)
+                    {
+                        entDoc.root.SetString("com.apple.developer.devicecheck.appattest-environment", apsEnv);
+                    }
+                    entDoc.WriteToFile(entFullPath);
+                    Debug.Log($"[ESS.Notifications.iOS] Merged aps-environment ({apsEnv}) & App Attest into existing entitlements: {existingEntitlementsRel}");
+                }
+                else
+                {
+                    string defaultEntRel = "Unity-iPhone/Unity-iPhone.entitlements";
+                    var capManager = new ProjectCapabilityManager(pbxPath, defaultEntRel, targetGuid: mainTargetGuid);
+                    capManager.AddPushNotifications(EditorUserBuildSettings.development);
+                    capManager.AddBackgroundModes(BackgroundModesOptions.RemoteNotifications);
+                    capManager.WriteToFile();
+
+                    string entFullPath = Path.Combine(pathToBuiltProject, defaultEntRel.Replace('/', Path.DirectorySeparatorChar));
+                    if (settings.EnableAppleAppCheck && File.Exists(entFullPath))
+                    {
+                        var entDoc = new PlistDocument();
+                        entDoc.ReadFromFile(entFullPath);
+                        entDoc.root.SetString("com.apple.developer.devicecheck.appattest-environment", apsEnv);
+                        entDoc.WriteToFile(entFullPath);
+                    }
+                    Debug.Log($"[ESS.Notifications.iOS] Created entitlements with Push Notifications & App Attest ({apsEnv}).");
+                }
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"[ESS.Notifications.iOS] Capability manager note (enable Push Notifications in Xcode Signing & Capabilities if needed): {ex.Message}");
+                Debug.LogWarning($"[ESS.Notifications.iOS] Entitlements merge warning: {ex.Message}");
             }
 
-            // 5. Idempotently declare Firebase/Messaging & Firebase/AppCheck in Podfile
+            // 5. Idempotently declare FirebaseMessaging & FirebaseAppCheck in Podfile
             if (settings.AutoGenerateIosPodfile)
             {
                 EnsurePodfileEntries(pathToBuiltProject, settings.EnableAppleAppCheck);
@@ -135,14 +183,15 @@ namespace ESS.MultiGameNotifications.Editor
             if (string.IsNullOrWhiteSpace(existing))
             {
                 var sb = new StringBuilder();
-                sb.AppendLine("platform :ios, '13.0'");
+                sb.AppendLine("source 'https://cdn.cocoapods.org/'");
+                sb.AppendLine("platform :ios, '15.0'");
                 sb.AppendLine("use_frameworks! :linkage => :static");
                 sb.AppendLine();
                 sb.AppendLine("target 'UnityFramework' do");
-                sb.AppendLine("  pod 'Firebase/Messaging'");
+                sb.AppendLine("  pod 'FirebaseMessaging'");
                 if (includeAppCheck)
                 {
-                    sb.AppendLine("  pod 'Firebase/AppCheck'");
+                    sb.AppendLine("  pod 'FirebaseAppCheck'");
                 }
                 sb.AppendLine("end");
                 sb.AppendLine();
@@ -158,7 +207,7 @@ namespace ESS.MultiGameNotifications.Editor
             if (existing.IndexOf("Firebase/Messaging", StringComparison.OrdinalIgnoreCase) < 0 &&
                 existing.IndexOf("FirebaseMessaging", StringComparison.OrdinalIgnoreCase) < 0)
             {
-                additions.AppendLine("  pod 'Firebase/Messaging'");
+                additions.AppendLine("  pod 'FirebaseMessaging'");
                 modified = true;
             }
 
@@ -166,7 +215,7 @@ namespace ESS.MultiGameNotifications.Editor
                 existing.IndexOf("Firebase/AppCheck", StringComparison.OrdinalIgnoreCase) < 0 &&
                 existing.IndexOf("FirebaseAppCheck", StringComparison.OrdinalIgnoreCase) < 0)
             {
-                additions.AppendLine("  pod 'Firebase/AppCheck'");
+                additions.AppendLine("  pod 'FirebaseAppCheck'");
                 modified = true;
             }
 
@@ -183,12 +232,11 @@ namespace ESS.MultiGameNotifications.Editor
                 {
                     string updated = existing.Insert(insertPos + 1, additions.ToString());
                     File.WriteAllText(podfilePath, updated);
-                    Debug.Log("[ESS.Notifications.iOS] Injected Firebase pods into existing UnityFramework target in Podfile.");
+                    Debug.Log("[ESS.Notifications.iOS] Injected FirebaseMessaging & FirebaseAppCheck into existing UnityFramework target in Podfile.");
                     return;
                 }
             }
 
-            // Fallback: append clean UnityFramework block without touching existing targets
             string appended = existing.TrimEnd() + "\n\ntarget 'UnityFramework' do\n" + additions + "end\n";
             File.WriteAllText(podfilePath, appended);
             Debug.Log("[ESS.Notifications.iOS] Appended Firebase pods to Podfile.");
