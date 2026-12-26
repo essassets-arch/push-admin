@@ -616,6 +616,84 @@ export default function NotificationHistoryDetailPage() {
         </Card>
       </div>
 
+      {/* Per-Application Analytics Breakdown (shown for multi-application campaigns) */}
+      {campaign.perApplicationBreakdown && campaign.perApplicationBreakdown.length > 1 && (
+        <Card padding="p-0" className="mb-6 overflow-hidden">
+          <div className="border-b border-[#F1F3F9] px-6 py-4">
+            <h2 className="font-display text-base font-bold text-[#0E1117]">
+              Application-Level Breakdown ({campaign.perApplicationBreakdown.length})
+            </h2>
+            <p className="mt-0.5 text-xs text-[#8E95A9]">
+              Individual delivery, click, and invalid-token metrics per application from this campaign&rsquo;s snapshot.
+            </p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-[#F1F3F9] bg-[#FAFBFD] text-[11.5px] font-medium text-[#8E95A9]">
+                <tr>
+                  <th className="px-6 py-3">Application</th>
+                  <th className="px-3 py-3 text-right">Targeted</th>
+                  <th className="px-3 py-3 text-right">Sent</th>
+                  <th className="px-3 py-3 text-right">Delivered</th>
+                  <th className="px-3 py-3 text-right">Clicked</th>
+                  <th className="px-3 py-3 text-right">Not Clicked</th>
+                  <th className="px-3 py-3 text-right">Failed</th>
+                  <th className="px-3 py-3 text-right">Invalid Tokens</th>
+                  <th className="px-6 py-3 text-right">CTR</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#F1F3F9]">
+                {campaign.perApplicationBreakdown.map((appRow) => (
+                  <tr key={appRow.gameId} className="transition-colors hover:bg-[#F8F9FC]">
+                    <td className="px-6 py-3">
+                      <Link
+                        href={`/games/${appRow.gameId}`}
+                        className="font-semibold text-[#0E1117] hover:text-[#4F46E5]"
+                      >
+                        {appRow.gameName}
+                      </Link>
+                      <p className="font-mono text-[10.5px] text-[#8E95A9]">{appRow.packageId}</p>
+                    </td>
+                    <td className="px-3 py-3 text-right font-mono text-xs text-[#5D657A] tabular-nums">
+                      {formatNumber(appRow.targetedRecipients)}
+                    </td>
+                    <td className="px-3 py-3 text-right font-mono text-xs font-semibold text-[#0E1117] tabular-nums">
+                      {formatNumber(appRow.accepted)}
+                    </td>
+                    <td className="px-3 py-3 text-right font-mono text-xs text-[#5D657A] tabular-nums">
+                      {appRow.confirmedDelivered !== null
+                        ? formatNumber(appRow.confirmedDelivered)
+                        : '—'}
+                    </td>
+                    <td className="px-3 py-3 text-right font-mono text-xs font-semibold text-[#15803D] tabular-nums">
+                      {formatNumber(appRow.uniqueClicks)}
+                    </td>
+                    <td className="px-3 py-3 text-right font-mono text-xs text-[#5D657A] tabular-nums">
+                      {formatNumber(appRow.notClicked)}
+                    </td>
+                    <td className="px-3 py-3 text-right font-mono text-xs tabular-nums">
+                      <span
+                        className={
+                          appRow.failed > 0 ? 'font-semibold text-[#DC2626]' : 'text-[#9DA4B8]'
+                        }
+                      >
+                        {formatNumber(appRow.failed)}
+                      </span>
+                    </td>
+                    <td className="px-3 py-3 text-right font-mono text-xs text-[#8E95A9] tabular-nums">
+                      {formatNumber(appRow.invalidTokens)}
+                    </td>
+                    <td className="px-6 py-3 text-right font-mono text-xs font-semibold text-[#0E1117] tabular-nums">
+                      {formatPercent(appRow.ctrPct)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
+
       {/* Recipient Breakdown Tabs: All / Remaining Users (Not Clicked) / Clicked Users */}
       <Card padding="p-0" className="overflow-hidden">
         <div className="flex flex-col justify-between gap-3 border-b border-[#F1F3F9] px-6 py-5 lg:flex-row lg:items-center">

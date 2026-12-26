@@ -566,9 +566,9 @@ export class DeliveryService implements OnModuleInit, OnModuleDestroy {
         }
       } else {
         const segmentFilter =
-          campaign.targetMode === CampaignTargetMode.SEGMENT &&
           campaign.segmentFilterJson &&
-          typeof campaign.segmentFilterJson === 'object'
+          typeof campaign.segmentFilterJson === 'object' &&
+          !Array.isArray(campaign.segmentFilterJson)
             ? (campaign.segmentFilterJson as SegmentFilterInput)
             : null;
         const onlyInstallationIds =

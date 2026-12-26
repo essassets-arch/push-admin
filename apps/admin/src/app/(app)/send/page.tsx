@@ -9,8 +9,6 @@ import {
   Bell,
   CalendarClock,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Copy,
   ExternalLink,
   Eye,
@@ -23,8 +21,11 @@ import {
   Link2,
   MessageSquareText,
   Plus,
+  RefreshCw,
   Save,
+  Search,
   Send,
+  SlidersHorizontal,
   Smartphone,
   Trash2,
   Upload,
@@ -63,6 +64,7 @@ import {
 } from '@/lib/format';
 import type {
   CampaignDetailResponse,
+  GameListItem,
   InstallationItem,
   NotificationHistoryItem,
   NotificationHistoryResponse,
@@ -71,19 +73,41 @@ import type {
   TemplateItem,
 } from '@/lib/types';
 
+type AudienceMode = 'SINGLE_GAME' | 'SELECTED_GAMES' | 'ALL_GAMES';
+type DevicePlatformFilter = '' | 'ANDROID' | 'IOS';
+
 interface KvPair {
   key: string;
   value: string;
 }
 
-const GLOBAL_AUDIENCE_POLICY: Array<{ label: string; value: string }> = [
-  { label: 'Audience', value: 'All Eligible Subscribers' },
-  { label: 'Devices', value: 'All Supported (Android & iOS)' },
-  { label: 'Locations', value: 'Worldwide' },
-  { label: 'Targeting', value: 'Disabled' },
-  { label: 'Segmentation', value: 'Disabled' },
-  { label: 'Filters & Exclusions', value: 'None' },
-];
+const APP_BADGE_TONES = [
+  'bg-[#EEF0FF] text-[#4F46E5]',
+  'bg-[#EDFBF3] text-[#15803D]',
+  'bg-[#FFF8EB] text-[#B45309]',
+  'bg-[#F0F9FF] text-[#0369A1]',
+  'bg-[#FDF2F8] text-[#BE185D]',
+  'bg-[#F4F5FA] text-[#374151]',
+] as const;
+
+function appInitials(name: string): string {
+  const words = name
+    .replace(/[^a-zA-Z0-9\s]/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length === 0) return 'AP';
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return `${words[0][0]}${words[1][0]}`.toUpperCase();
+}
+
+function appBadgeTone(slug: string): string {
+  let hash = 0;
+  for (let i = 0; i < slug.length; i++) {
+    hash = (hash * 31 + slug.charCodeAt(i)) >>> 0;
+  }
+  return APP_BADGE_TONES[hash % APP_BADGE_TONES.length];
+}
 
 const NOTIFICATION_TYPE_OPTIONS: Array<{
   key: NotificationType;
@@ -136,17 +160,31 @@ function SendComposerContent() {
   const { hasPermission } = useAuth();
   const { pushToast } = useToast();
 
+  const preselectedGameId = searchParams.get('gameId');
   const preselectedTemplateId = searchParams.get('templateId');
   const duplicateFromId = searchParams.get('duplicateFrom');
 
-  // Catalog data
+  // Catalog data (loaded dynamically from PostgreSQL)
+  const [games, setGames] = useState<GameListItem[]>([]);
   const [templates, setTemplates] = useState<TemplateItem[]>([]);
   const [recentHistory, setRecentHistory] = useState<NotificationHistoryItem[]>([]);
   const [recentHistoryTotal, setRecentHistoryTotal] = useState(0);
   const [loadingCatalog, setLoadingCatalog] = useState(true);
-  const [showAppsBreakdown, setShowAppsBreakdown] = useState(false);
+  const [refreshingCatalog, setRefreshingCatalog] = useState(false);
 
-  // Live global audience estimate (All Eligible Subscribers across Android & iOS worldwide)
+  // Audience & Application Selection state (defaults to Single Application)
+  const [audienceMode, setAudienceMode] = useState<AudienceMode>('SINGLE_GAME');
+  const [selectedGameIds, setSelectedGameIds] = useState<string[]>([]);
+  const [appSearch, setAppSearch] = useState('');
+  const [platformFilter, setPlatformFilter] = useState<DevicePlatformFilter>('');
+  const [showOptionalFilters, setShowOptionalFilters] = useState(false);
+  const [filterCountry, setFilterCountry] = useState('');
+  const [filterAppVersion, setFilterAppVersion] = useState('');
+  const [filterActiveDays, setFilterActiveDays] = useState('');
+  const [filterPermission, setFilterPermission] = useState('');
+  const [estimateTick, setEstimateTick] = useState(0);
+
+  // Live backend-calculated audience estimate
   const [estimate, setEstimate] = useState<TargetEstimateResponse | null>(null);
   const [estimating, setEstimating] = useState(false);
   const [estimateError, setEstimateError] = useState<string | null>(null);
@@ -185,8 +223,11 @@ function SendComposerContent() {
   const [scheduleDateIst, setScheduleDateIst] = useState('');
   const [scheduleTimeIst, setScheduleTimeIst] = useState('18:00');
 
-  // Action states & modals
+  // Action states & confirmation modals
   const [submitting, setSubmitting] = useState(false);
+  const [confirmModalOpen, setConfirmModalOpen] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<'send' | 'schedule'>('send');
+  const [globalConfirmChecked, setGlobalConfirmChecked] = useState(false);
 
   // Test push modal
   const [testModalOpen, setTestModalOpen] = useState(false);
@@ -221,7 +262,7 @@ function SendComposerContent() {
   }, [loadRecentHistory]);
 
   const applyDuplicateCampaign = useCallback(
-    async (campaignId: string) => {
+    async (campaignId: string, availableGames?: GameListItem[]) => {
       try {
         const src = await apiFetch<CampaignDetailResponse>(`/campaigns/${campaignId}`);
         const nextType: NotificationType =
@@ -245,10 +286,26 @@ function SendComposerContent() {
             Object.entries(src.customDataJson).map(([k, v]) => ({ key: k, value: String(v) })),
           );
         }
+        const eligibleSet = new Set(
+          (availableGames || games).filter((g) => g.targetingEnabled).map((g) => g.id),
+        );
+        const srcGameIds = src.targets
+          .map((t) => t.game.id)
+          .filter((id) => eligibleSet.size === 0 || eligibleSet.has(id));
+        if (src.targetMode === 'ALL_GAMES') {
+          setAudienceMode('ALL_GAMES');
+          setSelectedGameIds([]);
+        } else if (srcGameIds.length > 1) {
+          setAudienceMode('SELECTED_GAMES');
+          setSelectedGameIds(srcGameIds);
+        } else if (srcGameIds.length === 1) {
+          setAudienceMode('SINGLE_GAME');
+          setSelectedGameIds(srcGameIds);
+        }
         pushToast({
           type: 'info',
           title: 'Campaign duplicated',
-          message: `Loaded content from "${src.name}" for All Eligible Subscribers.`,
+          message: `Loaded content and audience from "${src.name}". Review before sending.`,
         });
       } catch {
         pushToast({
@@ -258,36 +315,103 @@ function SendComposerContent() {
         });
       }
     },
-    [pushToast],
+    [games, pushToast],
+  );
+
+  const loadCatalog = useCallback(
+    async (isRefresh = false) => {
+      if (isRefresh) {
+        setRefreshingCatalog(true);
+      } else {
+        setLoadingCatalog(true);
+      }
+      try {
+        const [gRes, tRes] = await Promise.all([
+          apiFetch<{ items: GameListItem[] }>('/games?limit=100'),
+          apiFetch<{ items: TemplateItem[] }>('/templates?limit=100'),
+        ]);
+        setGames(gRes.items);
+        setTemplates(tRes.items);
+
+        if (!isRefresh) {
+          const eligible = gRes.items.filter((g) => g.targetingEnabled);
+          if (duplicateFromId) {
+            void applyDuplicateCampaign(duplicateFromId, gRes.items);
+          } else if (preselectedGameId && eligible.some((g) => g.id === preselectedGameId)) {
+            setAudienceMode('SINGLE_GAME');
+            setSelectedGameIds([preselectedGameId]);
+          }
+          if (preselectedTemplateId) {
+            const tpl = tRes.items.find((t) => t.id === preselectedTemplateId);
+            if (tpl) {
+              setSelectedTemplateId(tpl.id);
+              setNotificationType(inferTemplateNotificationType(tpl));
+              setTitle(tpl.title);
+              setBody(tpl.body);
+              setLanguage(tpl.language);
+              setImageUrl(tpl.imageUrl || '');
+              setClickUrl(tpl.clickUrl || tpl.deepLink || '');
+              setCampaignName(`${tpl.name} Campaign`);
+            }
+          }
+        } else {
+          setEstimateTick((n) => n + 1);
+        }
+      } catch {
+        pushToast({
+          type: 'error',
+          title: 'Load error',
+          message: 'Could not load registered applications or templates.',
+        });
+      } finally {
+        setLoadingCatalog(false);
+        setRefreshingCatalog(false);
+      }
+    },
+    [preselectedGameId, preselectedTemplateId, duplicateFromId, applyDuplicateCampaign, pushToast],
   );
 
   useEffect(() => {
-    apiFetch<{ items: TemplateItem[] }>('/templates?limit=100')
-      .then((tRes) => {
-        setTemplates(tRes.items);
-        if (duplicateFromId) {
-          void applyDuplicateCampaign(duplicateFromId);
-          return;
-        }
-        if (preselectedTemplateId) {
-          const tpl = tRes.items.find((t) => t.id === preselectedTemplateId);
-          if (tpl) {
-            setSelectedTemplateId(tpl.id);
-            setNotificationType(inferTemplateNotificationType(tpl));
-            setTitle(tpl.title);
-            setBody(tpl.body);
-            setLanguage(tpl.language);
-            setImageUrl(tpl.imageUrl || '');
-            setClickUrl(tpl.clickUrl || tpl.deepLink || '');
-            setCampaignName(`${tpl.name} Campaign`);
-          }
-        }
-      })
-      .catch(() => {
-        pushToast({ type: 'error', title: 'Load error', message: 'Could not load notification templates.' });
-      })
-      .finally(() => setLoadingCatalog(false));
-  }, [preselectedTemplateId, duplicateFromId, applyDuplicateCampaign, pushToast]);
+    void loadCatalog(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const eligibleGames = useMemo(
+    () => games.filter((g) => g.targetingEnabled && g.status !== 'ARCHIVED'),
+    [games],
+  );
+
+  const filteredGames = useMemo(() => {
+    const q = appSearch.trim().toLowerCase();
+    if (!q) return eligibleGames;
+    return eligibleGames.filter(
+      (g) =>
+        g.name.toLowerCase().includes(q) ||
+        g.packageId.toLowerCase().includes(q) ||
+        g.slug.toLowerCase().includes(q),
+    );
+  }, [eligibleGames, appSearch]);
+
+  const computedAudienceFilter = useMemo(() => {
+    const out: Record<string, string | number> = {};
+    if (platformFilter) out.platform = platformFilter;
+    if (filterCountry.trim().length === 2) out.countryCode = filterCountry.trim().toUpperCase();
+    if (filterAppVersion.trim()) out.appVersion = filterAppVersion.trim();
+    if (filterPermission) out.permissionStatus = filterPermission;
+    if (filterActiveDays && Number(filterActiveDays) > 0) {
+      out.activeWithinDays = Number(filterActiveDays);
+    }
+    return Object.keys(out).length > 0 ? out : undefined;
+  }, [platformFilter, filterCountry, filterAppVersion, filterPermission, filterActiveDays]);
+
+  const optionalFilterCount = useMemo(() => {
+    let n = 0;
+    if (filterCountry.trim().length === 2) n += 1;
+    if (filterAppVersion.trim()) n += 1;
+    if (filterPermission) n += 1;
+    if (filterActiveDays && Number(filterActiveDays) > 0) n += 1;
+    return n;
+  }, [filterCountry, filterAppVersion, filterPermission, filterActiveDays]);
 
   const scheduledIsoUtc = useMemo(() => {
     if (!scheduleDateIst || !scheduleTimeIst) return null;
@@ -356,6 +480,11 @@ function SendComposerContent() {
 
   useEffect(() => {
     if (loadingCatalog) return;
+    if (audienceMode !== 'ALL_GAMES' && selectedGameIds.length === 0) {
+      setEstimate(null);
+      setEstimateError(null);
+      return;
+    }
 
     const controller = new AbortController();
     const timer = setTimeout(async () => {
@@ -366,25 +495,29 @@ function SendComposerContent() {
           method: 'POST',
           signal: controller.signal,
           body: {
-            targetMode: 'ALL_GAMES',
+            targetMode: audienceMode,
+            gameIds: audienceMode === 'ALL_GAMES' ? undefined : selectedGameIds,
+            segmentFilter: computedAudienceFilter,
           },
         });
         setEstimate(res);
       } catch (err) {
         if ((err as Error).name !== 'AbortError') {
           setEstimate(null);
-          setEstimateError(err instanceof ApiError ? err.message : 'Unable to load active subscriber count.');
+          setEstimateError(
+            err instanceof ApiError ? err.message : 'Unable to calculate eligible subscribers.',
+          );
         }
       } finally {
         setEstimating(false);
       }
-    }, 150);
+    }, 180);
 
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [loadingCatalog]);
+  }, [loadingCatalog, audienceMode, selectedGameIds, computedAudienceFilter, estimateTick]);
 
   const selectedTemplate = useMemo(
     () => templates.find((t) => t.id === selectedTemplateId) || null,
@@ -424,45 +557,65 @@ function SendComposerContent() {
   const clickUrlIsValid = clickUrlTrimmed ? isSafeClickUrl(clickUrlTrimmed) : false;
   const clickUrlIsWebpage = /^https:\/\//i.test(clickUrlTrimmed);
 
-  const validateComposer = useCallback((): string | null => {
-    if (!campaignName.trim() || campaignName.trim().length < 2) {
-      return 'Enter a campaign name (at least 2 characters).';
-    }
-    if (!title.trim()) return 'Enter a notification title.';
-    if (!body.trim()) return 'Enter a notification message body.';
-    if (/\{\{[^}]+\}\}/.test(title) || /\{\{[^}]+\}\}/.test(body)) {
-      return 'Replace all {{placeholder}} variables in the title or body before sending.';
-    }
+  const hasSelectedTarget =
+    audienceMode === 'ALL_GAMES' || selectedGameIds.length > 0;
+  const estimatedRecipients = estimate?.totalEstimatedInstallations ?? 0;
+  const hasEligibleRecipients = hasSelectedTarget && estimatedRecipients > 0 && !estimateError;
 
-    if (notificationType === 'IMAGE' || notificationType === 'IMAGE_URL') {
-      if (!imageUrlTrimmed) {
-        return 'Enter a Promotional Image URL for this notification type.';
+  const validateComposer = useCallback(
+    (requireRecipients = true): string | null => {
+      if (audienceMode === 'SINGLE_GAME' && selectedGameIds.length !== 1) {
+        return 'Select an application before continuing.';
       }
-      if (!isSafePublicHttpsUrl(imageUrlTrimmed)) {
-        return 'Promotional Image URL must be a valid public HTTPS link.';
+      if (audienceMode === 'SELECTED_GAMES' && selectedGameIds.length === 0) {
+        return 'Select at least one application before continuing.';
       }
-    }
+      if (estimateError) return estimateError;
+      if (requireRecipients && estimatedRecipients <= 0) {
+        return 'There are no eligible push subscribers for the current selection.';
+      }
+      if (!campaignName.trim() || campaignName.trim().length < 2) {
+        return 'Enter a campaign name (at least 2 characters).';
+      }
+      if (!title.trim()) return 'Enter a notification title.';
+      if (!body.trim()) return 'Enter a notification message body.';
+      if (/\{\{[^}]+\}\}/.test(title) || /\{\{[^}]+\}\}/.test(body)) {
+        return 'Replace all {{placeholder}} variables in the title or body before sending.';
+      }
 
-    if (notificationType === 'IMAGE_URL') {
-      if (!clickUrlTrimmed) {
-        return 'Enter a Click URL or in-game link for Image + Clickable URL notifications.';
+      if (notificationType === 'IMAGE' || notificationType === 'IMAGE_URL') {
+        if (!imageUrlTrimmed) {
+          return 'Enter a Promotional Image URL for this notification type.';
+        }
+        if (!isSafePublicHttpsUrl(imageUrlTrimmed)) {
+          return 'Promotional Image URL must be a valid public HTTPS link.';
+        }
       }
-      if (!isSafeClickUrl(clickUrlTrimmed)) {
-        return 'Click destination must be a public HTTPS webpage or valid game screen link.';
-      }
-    }
 
-    if (estimateError) return estimateError;
-    return null;
-  }, [
-    campaignName,
-    title,
-    body,
-    notificationType,
-    imageUrlTrimmed,
-    clickUrlTrimmed,
-    estimateError,
-  ]);
+      if (notificationType === 'IMAGE_URL') {
+        if (!clickUrlTrimmed) {
+          return 'Enter a Click URL or in-game link for Image + Clickable URL notifications.';
+        }
+        if (!isSafeClickUrl(clickUrlTrimmed)) {
+          return 'Click destination must be a public HTTPS webpage or valid game screen link.';
+        }
+      }
+
+      return null;
+    },
+    [
+      audienceMode,
+      selectedGameIds.length,
+      estimateError,
+      estimatedRecipients,
+      campaignName,
+      title,
+      body,
+      notificationType,
+      imageUrlTrimmed,
+      clickUrlTrimmed,
+    ],
+  );
 
   const createDraftCampaign = async (): Promise<{ id: string; name: string }> => {
     const includeImage = notificationType === 'IMAGE' || notificationType === 'IMAGE_URL';
@@ -482,13 +635,15 @@ function SendComposerContent() {
         customData: buildCustomDataObject(),
         language,
         priority,
-        targetMode: 'ALL_GAMES',
+        targetMode: audienceMode,
+        gameIds: audienceMode === 'ALL_GAMES' ? undefined : selectedGameIds,
+        segmentFilter: computedAudienceFilter,
       },
     });
   };
 
   const handleSaveDraft = async () => {
-    const errMsg = validateComposer();
+    const errMsg = validateComposer(false);
     if (errMsg) {
       pushToast({ type: 'error', title: 'Missing or invalid fields', message: errMsg });
       return;
@@ -521,16 +676,20 @@ function SendComposerContent() {
     setSubmitting(true);
     try {
       const created = await createDraftCampaign();
+      const isGlobal = audienceMode === 'ALL_GAMES';
       if (action === 'send') {
         await apiFetch(`/campaigns/${created.id}/send`, {
           method: 'POST',
-          body: { confirmAllGames: true },
+          body: { confirmAllGames: isGlobal },
         });
         pushToast({
           type: 'success',
-          title: 'Notification sent to all eligible subscribers',
-          message: 'Delivery has started across all supported devices worldwide.',
+          title: 'Notification sent',
+          message: isGlobal
+            ? `Delivery started across all ${estimate?.affectedGames.length ?? eligibleGames.length} applications.`
+            : `Delivery started for ${selectedAppsLabel}.`,
         });
+        setConfirmModalOpen(false);
         router.push(`/history/${created.id}`);
       } else {
         await apiFetch('/schedules', {
@@ -539,7 +698,7 @@ function SendComposerContent() {
             campaignId: created.id,
             scheduledForUtc: scheduledIsoUtc,
             displayTimezone: 'Asia/Kolkata',
-            confirmAllGames: true,
+            confirmAllGames: isGlobal,
           },
         });
         pushToast({
@@ -547,6 +706,7 @@ function SendComposerContent() {
           title: 'Campaign scheduled',
           message: `Scheduled for ${formatIstDateTime(scheduledIsoUtc)}.`,
         });
+        setConfirmModalOpen(false);
         router.push('/scheduled');
       }
     } catch (err) {
@@ -561,7 +721,7 @@ function SendComposerContent() {
   };
 
   const handlePrimarySubmit = (action: 'send' | 'schedule') => {
-    const errMsg = validateComposer();
+    const errMsg = validateComposer(true);
     if (errMsg) {
       pushToast({ type: 'error', title: 'Cannot continue', message: errMsg });
       return;
@@ -570,11 +730,13 @@ function SendComposerContent() {
       pushToast({ type: 'error', title: 'Schedule time required', message: 'Select a future date and time.' });
       return;
     }
-    void executeSendOrSchedule(action);
+    setConfirmAction(action);
+    setGlobalConfirmChecked(false);
+    setConfirmModalOpen(true);
   };
 
   const openTestModal = useCallback(async () => {
-    const errMsg = validateComposer();
+    const errMsg = validateComposer(false);
     if (errMsg) {
       pushToast({ type: 'error', title: 'Complete content first', message: errMsg });
       return;
@@ -583,6 +745,12 @@ function SendComposerContent() {
     setLoadingTestDevices(true);
     try {
       const qs = new URLSearchParams({ limit: '25', status: 'ACTIVE', tokenStatus: 'VALID' });
+      if (audienceMode === 'SINGLE_GAME' && selectedGameIds.length === 1) {
+        qs.set('gameId', selectedGameIds[0]);
+      }
+      if (platformFilter) {
+        qs.set('platform', platformFilter);
+      }
       const res = await apiFetch<{ items: InstallationItem[] }>(`/installations?${qs.toString()}`);
       setTestDevices(res.items);
       if (res.items.length > 0) {
@@ -593,7 +761,7 @@ function SendComposerContent() {
     } finally {
       setLoadingTestDevices(false);
     }
-  }, [validateComposer, pushToast]);
+  }, [validateComposer, audienceMode, selectedGameIds, platformFilter, pushToast]);
 
   const handleSendTest = async () => {
     if (!selectedTestDeviceId) return;
@@ -632,10 +800,57 @@ function SendComposerContent() {
     }
   };
 
+  const handleModeSwitch = (nextMode: AudienceMode) => {
+    setAudienceMode(nextMode);
+    if (nextMode === 'SINGLE_GAME' && selectedGameIds.length > 1) {
+      setSelectedGameIds([selectedGameIds[0]]);
+    }
+    if (nextMode === 'ALL_GAMES') {
+      setAppSearch('');
+    }
+  };
+
+  const toggleAppSelection = (gameId: string) => {
+    if (audienceMode === 'SINGLE_GAME') {
+      setSelectedGameIds([gameId]);
+    } else if (audienceMode === 'SELECTED_GAMES') {
+      setSelectedGameIds((prev) =>
+        prev.includes(gameId) ? prev.filter((id) => id !== gameId) : [...prev, gameId],
+      );
+    }
+  };
+
+  const selectedGamesList = useMemo(() => {
+    if (audienceMode === 'ALL_GAMES') return eligibleGames;
+    const set = new Set(selectedGameIds);
+    return eligibleGames.filter((g) => set.has(g.id));
+  }, [audienceMode, eligibleGames, selectedGameIds]);
+
+  const selectedAppsLabel = useMemo(() => {
+    if (audienceMode === 'ALL_GAMES') {
+      return `All ${eligibleGames.length} applications`;
+    }
+    if (selectedGamesList.length === 0) return 'No application selected';
+    if (selectedGamesList.length === 1) return selectedGamesList[0].name;
+    return `${selectedGamesList.length} selected applications`;
+  }, [audienceMode, eligibleGames.length, selectedGamesList]);
+
   const previewGameName =
-    estimate && estimate.affectedGames.length > 0
-      ? `All Apps (${estimate.affectedGames.length}) · Android & iOS`
-      : 'All Eligible Apps (Android & iOS)';
+    audienceMode === 'ALL_GAMES'
+      ? `All Applications (${eligibleGames.length})`
+      : selectedGamesList.length === 1
+        ? selectedGamesList[0].name
+        : selectedGamesList.length > 1
+          ? `${selectedGamesList[0].name} +${selectedGamesList.length - 1}`
+          : 'Select an application';
+
+  const summaryData = estimate?.audienceSummary;
+  const platformSummaryLabel =
+    platformFilter === 'ANDROID'
+      ? 'Android only'
+      : platformFilter === 'IOS'
+        ? 'iOS only'
+        : 'Android & iOS';
 
   const activeTypeMeta =
     NOTIFICATION_TYPE_OPTIONS.find((opt) => opt.key === notificationType) ||
@@ -648,7 +863,7 @@ function SendComposerContent() {
     <div>
       <PageHeader
         title="Send Notification"
-        subtitle="Deliver Normal Text, Image, or Image + Clickable URL notifications automatically to all eligible subscribers across Android & iOS worldwide."
+        subtitle="Select one application, multiple applications, or your global audience with live backend subscriber verification."
         breadcrumbs={[{ label: 'Overview', href: '/overview' }, { label: 'Send Notification' }]}
         actions={
           <Link href="/history">
@@ -668,116 +883,454 @@ function SendComposerContent() {
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
         {/* LEFT PANE (8 cols): Composer Form */}
         <div className="space-y-5 xl:col-span-8">
-          {/* 1. Global Audience — All Eligible Subscribers */}
+          {/* 1. Audience & Application Selection */}
           <Card>
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
-                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#ECFDF3] text-[#15803D]">
+                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#EEF0FF] text-[#4F46E5]">
                   <Globe2 className="h-4 w-4" />
                 </span>
                 <div>
                   <h2 className="font-display text-base font-bold text-[#0E1117]">
-                    1. Global Audience — All Eligible Subscribers
+                    1. Audience &amp; Application Selection
                   </h2>
                   <p className="text-xs text-[#8E95A9]">
-                    Default recipient configuration applied automatically to every notification campaign.
+                    Choose who should receive this notification — strictly isolated per application.
                   </p>
                 </div>
               </div>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#BBF7D0] bg-[#ECFDF3] px-3 py-1 text-[11px] font-semibold text-[#15803D]">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#15803D]" />
-                Worldwide · All Devices
-              </span>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                loading={refreshingCatalog}
+                onClick={() => void loadCatalog(true)}
+              >
+                <RefreshCw className="h-3.5 w-3.5" /> Refresh Counts
+              </Button>
             </div>
 
-            {/* Global Policy Summary Strip */}
-            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-              {GLOBAL_AUDIENCE_POLICY.map((item) => (
-                <div
-                  key={item.label}
-                  className="rounded-2xl border border-[#ECEEF5] bg-[#FAFBFD] px-3.5 py-2.5"
-                >
-                  <p className="text-[11px] font-medium text-[#8E95A9]">{item.label}</p>
-                  <p className="mt-0.5 text-xs font-semibold text-[#0E1117]">{item.value}</p>
+            {/* Three Audience Modes */}
+            <div
+              className="grid grid-cols-1 gap-2.5 sm:grid-cols-3"
+              role="radiogroup"
+              aria-label="Audience mode"
+            >
+              {(
+                [
+                  {
+                    key: 'SINGLE_GAME' as const,
+                    title: 'Single Application',
+                    desc: 'Send notifications exclusively to one specific game.',
+                  },
+                  {
+                    key: 'SELECTED_GAMES' as const,
+                    title: 'Multiple Applications',
+                    desc: 'Choose two or more games or applications.',
+                  },
+                  {
+                    key: 'ALL_GAMES' as const,
+                    title: 'Global Audience',
+                    desc: `Send to all ${eligibleGames.length} registered applications.`,
+                  },
+                ]
+              ).map((mode) => {
+                const active = audienceMode === mode.key;
+                return (
+                  <button
+                    key={mode.key}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => handleModeSwitch(mode.key)}
+                    className={`flex flex-col items-start rounded-[20px] border p-3.5 text-left transition-all cursor-pointer ${
+                      active
+                        ? 'border-[#8B92F6] bg-[#F6F7FF] ring-2 ring-[#E4E6FE]'
+                        : 'border-[#ECEEF5] bg-white hover:border-[#D5DAE8] hover:bg-[#FAFBFD]'
+                    }`}
+                  >
+                    <div className="flex w-full items-center justify-between gap-2">
+                      <span className="text-[13px] font-bold text-[#0E1117]">{mode.title}</span>
+                      {active && <CheckCircle2 className="h-4 w-4 shrink-0 text-[#4F46E5]" />}
+                    </div>
+                    <p className="mt-1 text-[11.5px] leading-relaxed text-[#5D657A]">{mode.desc}</p>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Dynamic Application Selection List */}
+            {audienceMode !== 'ALL_GAMES' ? (
+              <div className="mt-4 rounded-[20px] border border-[#ECEEF5] bg-[#FAFBFD] p-4">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-[#0E1117]">
+                      Select {audienceMode === 'SINGLE_GAME' ? 'application' : 'applications'}
+                    </span>
+                    <span className="rounded-full bg-[#EEF0FF] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#4F46E5]">
+                      {selectedGameIds.length} of {eligibleGames.length} selected
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    {audienceMode === 'SELECTED_GAMES' && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedGameIds(eligibleGames.map((g) => g.id))}
+                        className="text-xs font-semibold text-[#4F46E5] hover:underline cursor-pointer"
+                      >
+                        Select All
+                      </button>
+                    )}
+                    {selectedGameIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedGameIds([])}
+                        className="text-xs font-medium text-[#8E95A9] hover:text-[#0E1117] cursor-pointer"
+                      >
+                        Deselect All
+                      </button>
+                    )}
+                  </div>
                 </div>
-              ))}
-            </div>
 
-            {/* Live Active Push Subscribers Banner */}
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[20px] border border-[#DCE0FE] bg-[#F6F7FF] px-5 py-4">
-              <div>
-                <p className="text-xs font-semibold text-[#0E1117]">Active Push Subscribers</p>
-                {estimateError ? (
-                  <p className="mt-0.5 text-xs text-[#DC2626]">{estimateError}</p>
-                ) : (
-                  <p className="mt-0.5 text-xs text-[#4F46E5]">
-                    {estimating
-                      ? 'Counting active Android & iOS subscribers worldwide...'
-                      : `All ${estimate?.affectedGames.length || 0} applications included · No targeting, segmentation, or geographic limits`}
+                {/* Application Search */}
+                <div className="relative mb-3">
+                  <Search className="pointer-events-none absolute top-1/2 left-3.5 h-3.5 w-3.5 -translate-y-1/2 text-[#8E95A9]" />
+                  <input
+                    id="send-app-search"
+                    name="applicationSearch"
+                    value={appSearch}
+                    onChange={(e) => setAppSearch(e.target.value)}
+                    placeholder="Search applications by name or package ID..."
+                    className="h-9 w-full rounded-full border border-[#E2E5F0] bg-white pr-3.5 pl-9 text-xs text-[#0E1117] placeholder:text-[#9DA4B8] focus:border-[#8B92F6] focus:ring-2 focus:ring-[#EEF0FF]"
+                  />
+                </div>
+
+                {loadingCatalog ? (
+                  <div className="space-y-2 py-2">
+                    {Array.from({ length: 4 }).map((_, i) => (
+                      <div key={i} className="h-14 animate-pulse rounded-2xl bg-white" />
+                    ))}
+                  </div>
+                ) : filteredGames.length === 0 ? (
+                  <p className="py-6 text-center text-xs text-[#8E95A9]">
+                    No registered applications match &ldquo;{appSearch}&rdquo;.
                   </p>
+                ) : (
+                  <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
+                    {filteredGames.map((g) => {
+                      const checked = selectedGameIds.includes(g.id);
+                      const eligibleTotal = g.activeTokens ?? g.activeTokenCount ?? 0;
+                      const androidCount = g.androidEligibleCount ?? eligibleTotal;
+                      const iosCount = g.iosEligibleCount ?? 0;
+                      const syncAt = g.lastSubscriberSyncAt || g.lastActivityAt;
+                      return (
+                        <label
+                          key={g.id}
+                          className={`flex cursor-pointer flex-wrap items-center justify-between gap-3 rounded-2xl border px-3.5 py-2.5 transition-all ${
+                            checked
+                              ? 'border-[#8B92F6] bg-[#F6F7FF] ring-1 ring-[#E4E6FE]'
+                              : 'border-[#ECEEF5] bg-white hover:border-[#D5DAE8]'
+                          }`}
+                        >
+                          <div className="flex min-w-0 flex-1 items-center gap-3">
+                            <input
+                              type={audienceMode === 'SINGLE_GAME' ? 'radio' : 'checkbox'}
+                              name="selected-application"
+                              checked={checked}
+                              onChange={() => toggleAppSelection(g.id)}
+                              className="h-4 w-4 shrink-0 accent-[#111318]"
+                            />
+                            <span
+                              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl font-display text-xs font-bold ${appBadgeTone(g.slug)}`}
+                            >
+                              {appInitials(g.name)}
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="truncate text-xs font-bold text-[#0E1117]">
+                                  {g.name}
+                                </span>
+                                <StatusBadge status={g.status} />
+                              </div>
+                              <p className="mt-0.5 truncate font-mono text-[11px] text-[#8E95A9]">
+                                {g.packageId}
+                              </p>
+                              <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10.5px] text-[#5D657A]">
+                                <span>
+                                  Android:{' '}
+                                  <strong className="font-mono text-[#0E1117]">
+                                    {formatNumber(androidCount)}
+                                  </strong>
+                                </span>
+                                <span>
+                                  iOS:{' '}
+                                  <strong className="font-mono text-[#0E1117]">
+                                    {formatNumber(iosCount)}
+                                  </strong>
+                                </span>
+                                <span className="text-[#8E95A9]">
+                                  Sync:{' '}
+                                  {syncAt ? formatIstDateTime(syncAt) : 'No sync yet'}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="shrink-0 text-right">
+                            <p
+                              className={`font-display text-base leading-none font-bold tabular-nums ${
+                                eligibleTotal > 0 ? 'text-[#0E1117]' : 'text-[#9DA4B8]'
+                              }`}
+                            >
+                              {formatNumber(eligibleTotal)}
+                            </p>
+                            <p className="mt-1 text-[10.5px] text-[#8E95A9]">
+                              {eligibleTotal > 0
+                                ? 'Eligible subscribers'
+                                : 'No active subscribers'}
+                            </p>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
-              <div className="text-right">
-                <p className="font-display text-2xl leading-none font-bold text-[#0E1117] tabular-nums">
-                  {estimating ? '…' : formatNumber(estimate?.totalEstimatedInstallations ?? 0)}
+            ) : (
+              <div className="mt-4 rounded-[20px] border border-[#FDE8C0] bg-[#FFF8EB] p-4 text-xs text-[#92400E]">
+                <p className="font-semibold">
+                  Global Audience covers all {eligibleGames.length} registered applications worldwide.
                 </p>
-                <p className="mt-1 text-[11px] font-medium text-[#5D657A]">
-                  ready to receive push
+                <p className="mt-1 leading-relaxed">
+                  You will review the full application breakdown and check an explicit confirmation box before sending so accidental studio-wide broadcasts are prevented.
                 </p>
               </div>
+            )}
+
+            {/* Device Platform + Optional Audience Filters */}
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#ECEEF5] bg-white px-4 py-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="text-xs font-semibold text-[#5D657A]">Device platform</span>
+                <div
+                  className="inline-flex items-center gap-1 rounded-full bg-[#F4F5FA] p-1"
+                  role="group"
+                  aria-label="Device platform filter"
+                >
+                  {(
+                    [
+                      { key: '' as const, label: 'All devices' },
+                      { key: 'ANDROID' as const, label: 'Android' },
+                      { key: 'IOS' as const, label: 'iOS' },
+                    ]
+                  ).map((opt) => (
+                    <button
+                      key={opt.key || 'all'}
+                      type="button"
+                      onClick={() => setPlatformFilter(opt.key)}
+                      className={`rounded-full px-3 py-1 text-xs font-semibold transition-all cursor-pointer ${
+                        platformFilter === opt.key
+                          ? 'bg-[#111318] text-white shadow-2xs'
+                          : 'text-[#5D657A] hover:text-[#0E1117]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowOptionalFilters((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#ECEEF5] bg-[#FAFBFD] px-3 py-1.5 text-xs font-semibold text-[#5D657A] transition-colors hover:border-[#8B92F6] hover:text-[#0E1117] cursor-pointer"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                Optional Filters
+                {optionalFilterCount > 0 && (
+                  <span className="rounded-full bg-[#EEF0FF] px-1.5 py-0.5 font-mono text-[10px] text-[#4F46E5]">
+                    {optionalFilterCount}
+                  </span>
+                )}
+              </button>
             </div>
 
-            {/* Honest Subscribers vs Store Downloads Note + Read-Only App Breakdown */}
-            <div className="mt-3.5 flex flex-col gap-2.5 rounded-2xl border border-[#ECEEF5] bg-white px-4 py-3 text-xs text-[#5D657A]">
-              <p className="leading-relaxed">
-                <strong className="text-[#0E1117]">Automatic delivery coverage:</strong> Every installed
-                Android and iOS device with an active push subscription worldwide is included automatically.
-                Store downloads are tracked separately in{' '}
-                <Link href="/analytics" className="font-semibold text-[#4F46E5] hover:underline">
-                  Analytics
-                </Link>{' '}
-                — devices that uninstalled the app, turned off notification permission, or have expired push
-                subscriptions are cleaned up automatically so delivery stays accurate.
-              </p>
-
-              {estimate && estimate.affectedGames.length > 0 && (
-                <div className="border-t border-[#F1F3F9] pt-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setShowAppsBreakdown((prev) => !prev)}
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0E1117] hover:text-[#4F46E5] cursor-pointer"
-                  >
-                    {showAppsBreakdown ? (
-                      <>
-                        <ChevronUp className="h-3.5 w-3.5" /> Hide included applications (
-                        {estimate.affectedGames.length})
-                      </>
-                    ) : (
-                      <>
-                        <ChevronDown className="h-3.5 w-3.5" /> View included applications (
-                        {estimate.affectedGames.length})
-                      </>
-                    )}
-                  </button>
-                  {showAppsBreakdown && (
-                    <div className="mt-2.5 flex flex-wrap gap-1.5">
-                      {estimate.affectedGames.map((g) => (
-                        <span
-                          key={g.gameId}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-[#ECEEF5] bg-[#FAFBFD] px-3 py-1 text-[11.5px] text-[#0E1117]"
-                        >
-                          <CheckCircle2 className="h-3 w-3 text-[#15803D]" />
-                          <span>{g.name}</span>
-                          <span className="font-mono text-[11px] text-[#8E95A9] tabular-nums">
-                            ({formatNumber(g.estimatedInstallations)})
-                          </span>
-                        </span>
-                      ))}
-                    </div>
+            {showOptionalFilters && (
+              <div className="mt-3 rounded-[18px] border border-[#ECEEF5] bg-[#FAFBFD] p-4">
+                <div className="mb-3 flex items-center justify-between">
+                  <span className="text-xs font-semibold text-[#0E1117]">
+                    Additional Audience Filters (Optional)
+                  </span>
+                  {optionalFilterCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFilterCountry('');
+                        setFilterAppVersion('');
+                        setFilterActiveDays('');
+                        setFilterPermission('');
+                      }}
+                      className="text-xs font-semibold text-[#4F46E5] hover:underline cursor-pointer"
+                    >
+                      Clear filters
+                    </button>
                   )}
                 </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <div>
+                    <label htmlFor="send-filter-country" className="mb-1 block text-[11px] font-semibold text-[#5D657A]">
+                      Country (2-letter)
+                    </label>
+                    <input
+                      id="send-filter-country"
+                      maxLength={2}
+                      value={filterCountry}
+                      onChange={(e) => setFilterCountry(e.target.value)}
+                      placeholder="Worldwide (e.g. IN)"
+                      className={`${INPUT_SM_CLS} uppercase`}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="send-filter-active" className="mb-1 block text-[11px] font-semibold text-[#5D657A]">
+                      Active Within (Days)
+                    </label>
+                    <input
+                      id="send-filter-active"
+                      type="number"
+                      min={1}
+                      max={365}
+                      value={filterActiveDays}
+                      onChange={(e) => setFilterActiveDays(e.target.value)}
+                      placeholder="Any"
+                      className={INPUT_SM_CLS}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="send-filter-version" className="mb-1 block text-[11px] font-semibold text-[#5D657A]">
+                      App Version
+                    </label>
+                    <input
+                      id="send-filter-version"
+                      value={filterAppVersion}
+                      onChange={(e) => setFilterAppVersion(e.target.value)}
+                      placeholder="Any (e.g. 1.0.26)"
+                      className={INPUT_SM_CLS}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="send-filter-permission" className="mb-1 block text-[11px] font-semibold text-[#5D657A]">
+                      Notification Permission
+                    </label>
+                    <select
+                      id="send-filter-permission"
+                      value={filterPermission}
+                      onChange={(e) => setFilterPermission(e.target.value)}
+                      className={INPUT_SM_CLS}
+                    >
+                      <option value="">All eligible (non-denied)</option>
+                      <option value="GRANTED">Allowed only</option>
+                      <option value="PROVISIONAL">Provisional only</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Dynamic Real-Time Backend Audience Summary */}
+            <div className="mt-4 rounded-[20px] border border-[#DCE0FE] bg-[#F6F7FF] p-4 sm:p-5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold text-[#0E1117]">
+                    Estimated eligible push subscribers
+                  </p>
+                  {!hasSelectedTarget ? (
+                    <p className="mt-1 text-xs text-[#5D657A]">
+                      Choose an application above to calculate live eligible subscribers.
+                    </p>
+                  ) : estimateError ? (
+                    <p className="mt-1 text-xs text-[#DC2626]">{estimateError}</p>
+                  ) : (
+                    <p className="mt-1 text-xs text-[#4F46E5]">
+                      {estimating
+                        ? 'Calculating live eligible subscriptions on server...'
+                        : `${selectedAppsLabel} · ${platformSummaryLabel} · ${summaryData?.geographicCoverage || 'Worldwide'}`}
+                    </p>
+                  )}
+                </div>
+                <div className="text-right">
+                  <p className="font-display text-3xl leading-none font-bold text-[#0E1117] tabular-nums">
+                    {!hasSelectedTarget
+                      ? '—'
+                      : estimating
+                        ? '…'
+                        : formatNumber(estimatedRecipients)}
+                  </p>
+                  <p className="mt-1 text-[11px] font-medium text-[#5D657A]">
+                    estimated recipients
+                  </p>
+                </div>
+              </div>
+
+              {hasSelectedTarget && summaryData && (
+                <>
+                  <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+                    {[
+                      {
+                        label: 'Selected Apps',
+                        value: formatNumber(summaryData.selectedApplications),
+                      },
+                      {
+                        label: 'Registered Devices',
+                        value: formatNumber(summaryData.totalRegisteredDevices),
+                      },
+                      {
+                        label: 'Eligible Subscribers',
+                        value: formatNumber(summaryData.eligibleSubscribers),
+                      },
+                      {
+                        label: 'Android / iOS',
+                        value: `${formatNumber(summaryData.androidSubscribers)} / ${formatNumber(summaryData.iosSubscribers)}`,
+                      },
+                      {
+                        label: 'Excluded / Invalid',
+                        value: `${formatNumber(summaryData.excludedSubscribers)} / ${formatNumber(summaryData.invalidSubscriptions)}`,
+                      },
+                    ].map((stat) => (
+                      <div
+                        key={stat.label}
+                        className="rounded-2xl border border-[#E4E7FB] bg-white px-3 py-2"
+                      >
+                        <p className="text-[10.5px] font-medium text-[#8E95A9]">{stat.label}</p>
+                        <p className="mt-0.5 font-mono text-xs font-bold text-[#0E1117] tabular-nums">
+                          {stat.value}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#E4E7FB] pt-2.5 text-[11px] text-[#5D657A]">
+                    <span>
+                      <strong>Coverage:</strong> {summaryData.geographicCoverage} ·{' '}
+                      <strong>Filters:</strong>{' '}
+                      {summaryData.appliedFilters.length > 0
+                        ? summaryData.appliedFilters.join(', ')
+                        : 'None'}
+                    </span>
+                    <span className="font-mono text-[10.5px] text-[#8E95A9]">
+                      Updated {formatIstDateTime(summaryData.calculatedAt)}
+                    </span>
+                  </div>
+                </>
               )}
             </div>
+
+            <p className="mt-3 text-[11.5px] leading-relaxed text-[#5D657A]">
+              Calculated directly from active push subscription records (invalid, revoked, and denied devices excluded). App store downloads are tracked separately in{' '}
+              <Link href="/analytics" className="font-semibold text-[#4F46E5] hover:underline">
+                Analytics
+              </Link>{' '}
+              and are never counted as push subscribers.
+            </p>
           </Card>
 
           {/* 2. Optional Template Picker */}
@@ -1483,14 +2036,30 @@ function SendComposerContent() {
 
             {/* Pillio Summary Strip */}
             <div className="mt-4 flex items-center justify-between border-t border-[#F1F3F9] pt-4 text-xs">
-              <div>
-                <span className="block font-medium text-[#5D657A]">Active Subscribers</span>
-                <span className="text-[11px] text-[#8E95A9]">Android &amp; iOS · Worldwide</span>
+              <div className="min-w-0 pr-2">
+                <span className="block truncate font-semibold text-[#0E1117]">
+                  {selectedAppsLabel}
+                </span>
+                <span className="text-[11px] text-[#8E95A9]">
+                  {platformSummaryLabel} · {summaryData?.geographicCoverage || 'Worldwide'}
+                </span>
               </div>
               <span className="font-display text-lg font-bold text-[#0E1117] tabular-nums">
-                {estimating ? '…' : formatNumber(estimate?.totalEstimatedInstallations ?? 0)}
+                {!hasSelectedTarget
+                  ? '—'
+                  : estimating
+                    ? '…'
+                    : formatNumber(estimatedRecipients)}
               </span>
             </div>
+
+            {!hasEligibleRecipients && !estimating && (
+              <p className="mt-2.5 rounded-xl border border-[#FDE8C0] bg-[#FFF8EB] px-3 py-2 text-[11px] font-medium text-[#92400E]">
+                {!hasSelectedTarget
+                  ? 'Select an application to enable sending.'
+                  : 'No eligible push subscribers match this selection.'}
+              </p>
+            )}
 
             {/* Action Buttons */}
             <div className="mt-4 space-y-2.5">
@@ -1498,31 +2067,39 @@ function SendComposerContent() {
                 <Button
                   className="h-11 w-full"
                   loading={submitting}
-                  disabled={!hasPermission('campaigns:send')}
+                  disabled={
+                    !hasPermission('campaigns:send') || estimating || !hasEligibleRecipients
+                  }
                   onClick={() => handlePrimarySubmit('send')}
                 >
-                  <Send className="h-4 w-4" /> Send to All Subscribers <ArrowUpRight className="h-4 w-4" />
+                  <Send className="h-4 w-4" /> Send Notification <ArrowUpRight className="h-4 w-4" />
                 </Button>
               ) : (
                 <Button
                   className="h-11 w-full"
                   loading={submitting}
-                  disabled={!hasPermission('schedules:write')}
+                  disabled={
+                    !hasPermission('schedules:write') || estimating || !hasEligibleRecipients
+                  }
                   onClick={() => handlePrimarySubmit('schedule')}
                 >
-                  <CalendarClock className="h-4 w-4" /> Schedule for All Subscribers{' '}
+                  <CalendarClock className="h-4 w-4" /> Schedule Notification{' '}
                   <ArrowUpRight className="h-4 w-4" />
                 </Button>
               )}
 
               <div className="grid grid-cols-2 gap-2.5">
-                <Button variant="secondary" onClick={handleSaveDraft} disabled={submitting}>
+                <Button
+                  variant="secondary"
+                  onClick={handleSaveDraft}
+                  disabled={submitting || !hasSelectedTarget}
+                >
                   <Save className="h-3.5 w-3.5" /> Save Draft
                 </Button>
                 <Button
                   variant="secondary"
                   onClick={() => void openTestModal()}
-                  disabled={submitting || !hasPermission('campaigns:send')}
+                  disabled={submitting || !hasPermission('campaigns:send') || !hasSelectedTarget}
                 >
                   <FlaskConical className="h-3.5 w-3.5" /> Send Test
                 </Button>
@@ -1531,6 +2108,118 @@ function SendComposerContent() {
           </Card>
         </div>
       </div>
+
+      {/* Final Audience Confirmation Modal */}
+      <Modal
+        open={confirmModalOpen}
+        onClose={() => setConfirmModalOpen(false)}
+        title={
+          audienceMode === 'ALL_GAMES'
+            ? 'Confirm Global Broadcast'
+            : 'Confirm Notification Audience'
+        }
+        description="Verify the exact applications and backend-calculated eligible subscribers before delivery."
+        maxWidth="max-w-xl"
+      >
+        <div className="space-y-4">
+          <div
+            className={`flex items-start gap-2.5 rounded-2xl border p-4 text-xs ${
+              audienceMode === 'ALL_GAMES'
+                ? 'border-[#FDE8C0] bg-[#FFF8EB] text-[#92400E]'
+                : 'border-[#DCE0FE] bg-[#F6F7FF] text-[#1E1B4B]'
+            }`}
+          >
+            {audienceMode === 'ALL_GAMES' ? (
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            ) : (
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#4F46E5]" />
+            )}
+            <span>
+              Sending <strong>{activeTypeMeta.label}</strong> (&ldquo;{title.trim()}&rdquo;) to{' '}
+              <strong>{selectedAppsLabel}</strong> — estimated{' '}
+              <strong>{formatNumber(estimatedRecipients)} eligible subscriber(s)</strong> (
+              {platformSummaryLabel} · {summaryData?.geographicCoverage || 'Worldwide'}). Eligible
+              recipients are revalidated on the server right before dispatch.
+            </span>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2 text-center">
+            <div className="rounded-2xl border border-[#ECEEF5] bg-[#FAFBFD] p-3">
+              <p className="text-[11px] text-[#8E95A9]">Android</p>
+              <p className="mt-0.5 font-mono text-sm font-bold text-[#0E1117]">
+                {formatNumber(summaryData?.androidSubscribers ?? 0)}
+              </p>
+            </div>
+            <div className="rounded-2xl border border-[#ECEEF5] bg-[#FAFBFD] p-3">
+              <p className="text-[11px] text-[#8E95A9]">iOS</p>
+              <p className="mt-0.5 font-mono text-sm font-bold text-[#0E1117]">
+                {formatNumber(summaryData?.iosSubscribers ?? 0)}
+              </p>
+            </div>
+            <div className="rounded-2xl border border-[#ECEEF5] bg-[#FAFBFD] p-3">
+              <p className="text-[11px] text-[#8E95A9]">Excluded / Invalid</p>
+              <p className="mt-0.5 font-mono text-sm font-bold text-[#5D657A]">
+                {formatNumber(
+                  (summaryData?.excludedSubscribers ?? 0) +
+                    (summaryData?.invalidSubscriptions ?? 0),
+                )}
+              </p>
+            </div>
+          </div>
+
+          {estimate && estimate.affectedGames.length > 0 && (
+            <div className="max-h-48 overflow-y-auto rounded-[18px] border border-[#ECEEF5] bg-[#FAFBFD] p-3.5">
+              <div className="flex flex-wrap gap-1.5">
+                {estimate.affectedGames.map((g) => (
+                  <span
+                    key={g.gameId}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[#ECEEF5] bg-white px-3 py-1 text-xs text-[#0E1117]"
+                  >
+                    <CheckCircle2 className="h-3 w-3 text-[#15803D]" />
+                    <span>{g.name}</span>
+                    <span className="font-mono text-[11px] text-[#8E95A9]">
+                      ({formatNumber(g.estimatedInstallations)})
+                    </span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {audienceMode === 'ALL_GAMES' && (
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-2xl border border-[#E2E5F0] bg-white p-3.5 text-xs text-[#0E1117]">
+              <input
+                type="checkbox"
+                checked={globalConfirmChecked}
+                onChange={(e) => setGlobalConfirmChecked(e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-[#111318]"
+              />
+              <span>
+                I explicitly confirm sending this notification to all{' '}
+                <strong>{estimate?.affectedGames.length ?? eligibleGames.length} applications</strong>{' '}
+                (global audience).
+              </span>
+            </label>
+          )}
+
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setConfirmModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              disabled={audienceMode === 'ALL_GAMES' && !globalConfirmChecked}
+              loading={submitting}
+              onClick={() => void executeSendOrSchedule(confirmAction)}
+            >
+              {confirmAction === 'send'
+                ? audienceMode === 'ALL_GAMES'
+                  ? 'Confirm & Send Globally'
+                  : 'Confirm & Send Now'
+                : 'Confirm & Schedule'}
+            </Button>
+          </div>
+        </div>
+      </Modal>
 
       {/* Recent Notification History Snapshot directly on /send with Unified Date Filter */}
       <Card padding="p-0" className="mt-8 overflow-hidden">

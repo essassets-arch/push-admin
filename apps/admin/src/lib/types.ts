@@ -55,6 +55,9 @@ export interface GameListItem {
   iosFirebaseAppId?: string | null;
   registeredInstallations: number;
   activeTokens: number;
+  androidEligibleCount?: number;
+  iosEligibleCount?: number;
+  lastSubscriberSyncAt?: string | null;
   totalInstallations?: number;
   activeTokenCount?: number;
 }
@@ -262,10 +265,29 @@ export interface CampaignDetailMetrics {
   ctrVsConfirmedDeliveredPct: number | null;
 }
 
+export interface CampaignPerApplicationBreakdownItem {
+  gameId: string;
+  gameName: string;
+  packageId: string;
+  targetedRecipients: number;
+  submitted: number;
+  accepted: number;
+  confirmedDelivered: number | null;
+  uniqueClicks: number;
+  totalClicks: number;
+  notClicked: number;
+  failed: number;
+  invalidTokens: number;
+  pending: number;
+  acceptanceRatePct: number | null;
+  ctrPct: number | null;
+}
+
 export interface CampaignDetailResponse extends CampaignListItem {
   deliveriesByStatus: Record<string, number>;
   template: { id: string; name: string; language: string } | null;
   metrics?: CampaignDetailMetrics;
+  perApplicationBreakdown?: CampaignPerApplicationBreakdownItem[];
   recentClicks?: Array<{
     id: string;
     eventType: string;
@@ -420,7 +442,22 @@ export interface TargetEstimateResponse {
     packageId: string;
     topicName: string | null;
     estimatedInstallations: number;
+    androidEligible?: number;
+    iosEligible?: number;
   }>;
+  audienceSummary?: {
+    selectedApplications: number;
+    totalRegisteredDevices: number;
+    eligibleSubscribers: number;
+    androidSubscribers: number;
+    iosSubscribers: number;
+    excludedSubscribers: number;
+    invalidSubscriptions: number;
+    estimatedRecipients: number;
+    geographicCoverage: string;
+    appliedFilters: string[];
+    calculatedAt: string;
+  };
 }
 
 export interface ScheduleListItem {

@@ -79,7 +79,7 @@ export class GamesService {
     ]);
 
     const gameIds = games.map((g) => g.id);
-    const [installCounts, activeTokenCounts] = gameIds.length
+    const [installCounts, activeByPlatformRows, latestSyncRows] = gameIds.length
       ? await Promise.all([
           this.prisma.deviceInstallation.groupBy({
             by: ['gameId'],
@@ -91,7 +91,7 @@ export class GamesService {
             _count: { _all: true },
           }),
           this.prisma.deviceInstallation.groupBy({
-            by: ['gameId'],
+            by: ['gameId', 'platform'],
             where: {
               gameId: { in: gameIds },
               deletedAt: null,
@@ -102,11 +102,26 @@ export class GamesService {
             },
             _count: { _all: true },
           }),
+          this.prisma.deviceInstallation.groupBy({
+            by: ['gameId'],
+            where: { gameId: { in: gameIds }, deletedAt: null },
+            _max: { lastActivityAt: true },
+          }),
         ])
-      : [[], []];
+      : [[], [], []];
 
     const totalByGame = new Map(installCounts.map((r) => [r.gameId, r._count._all]));
-    const activeByGame = new Map(activeTokenCounts.map((r) => [r.gameId, r._count._all]));
+    const activeByGame = new Map<string, { total: number; android: number; ios: number }>();
+    for (const r of activeByPlatformRows) {
+      const entry = activeByGame.get(r.gameId) ?? { total: 0, android: 0, ios: 0 };
+      entry.total += r._count._all;
+      if (r.platform === AppPlatform.ANDROID) entry.android += r._count._all;
+      else if (r.platform === AppPlatform.IOS) entry.ios += r._count._all;
+      activeByGame.set(r.gameId, entry);
+    }
+    const latestSyncByGame = new Map(
+      latestSyncRows.map((r) => [r.gameId, r._max.lastActivityAt ?? null]),
+    );
 
     const items = games.map((g) => {
       const androidLink =
@@ -122,6 +137,8 @@ export class GamesService {
             .map((l) => l.firebaseAndroidApp.platform),
         ),
       );
+      const activeStats = activeByGame.get(g.id) ?? { total: 0, android: 0, ios: 0 };
+      const lastSubscriberSyncAt = latestSyncByGame.get(g.id) ?? g.lastActivityAt;
       return {
         id: g.id,
         slug: g.slug,
@@ -141,7 +158,10 @@ export class GamesService {
         firebaseAppId: androidLink?.firebaseAndroidApp.firebaseAppId ?? null,
         iosFirebaseAppId: iosLink?.firebaseAndroidApp.firebaseAppId ?? null,
         registeredInstallations: totalByGame.get(g.id) ?? 0,
-        activeTokens: activeByGame.get(g.id) ?? 0,
+        activeTokens: activeStats.total,
+        androidEligibleCount: activeStats.android,
+        iosEligibleCount: activeStats.ios,
+        lastSubscriberSyncAt,
         lastActivityAt: g.lastActivityAt,
         createdAt: g.createdAt,
       };

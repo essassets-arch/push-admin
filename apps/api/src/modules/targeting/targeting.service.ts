@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { CampaignTargetMode, Prisma } from '@prisma/client';
+import { AppPlatform, CampaignTargetMode, Prisma } from '@prisma/client';
 import { isValidGameTopicForSlug } from '@ess-push/shared';
 import { PrismaService } from '../../common/prisma/prisma.service';
 
@@ -31,17 +31,34 @@ export interface ResolvedGameTarget {
   defaultChannelId: string;
   topicName: string | null;
   estimatedInstallations: number;
+  androidEligible: number;
+  iosEligible: number;
+}
+
+export interface AudienceSummaryBreakdown {
+  selectedApplications: number;
+  totalRegisteredDevices: number;
+  eligibleSubscribers: number;
+  androidSubscribers: number;
+  iosSubscribers: number;
+  excludedSubscribers: number;
+  invalidSubscriptions: number;
+  estimatedRecipients: number;
+  geographicCoverage: string;
+  appliedFilters: string[];
+  calculatedAt: string;
 }
 
 export interface TargetEstimationResult {
   targetMode: CampaignTargetMode;
   totalEstimatedInstallations: number;
   affectedGames: ResolvedGameTarget[];
+  audienceSummary: AudienceSummaryBreakdown;
 }
 
 @Injectable()
 export class TargetingService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService) { }
 
   private buildInstallationWhere(
     gameId: string,
@@ -139,19 +156,34 @@ export class TargetingService {
         });
       }
 
-      const byGame = new Map<string, { game: (typeof validInstallations)[number]['game']; count: number }>();
+      const byGame = new Map<
+        string,
+        { game: (typeof validInstallations)[number]['game']; count: number; android: number; ios: number }
+      >();
       for (const inst of validInstallations) {
         const bucket = byGame.get(inst.gameId);
+        const isIos = inst.platform === AppPlatform.IOS;
         if (bucket) {
           bucket.count += 1;
+          if (isIos) bucket.ios += 1;
+          else bucket.android += 1;
         } else {
-          byGame.set(inst.gameId, { game: inst.game, count: 1 });
+          byGame.set(inst.gameId, {
+            game: inst.game,
+            count: 1,
+            android: isIos ? 0 : 1,
+            ios: isIos ? 1 : 0,
+          });
         }
       }
 
+      let totalAndroid = 0;
+      let totalIos = 0;
       const affectedGames: ResolvedGameTarget[] = Array.from(byGame.values())
         .sort((a, b) => a.game.name.localeCompare(b.game.name))
-        .map(({ game, count }) => {
+        .map(({ game, count, android, ios }) => {
+          totalAndroid += android;
+          totalIos += ios;
           const activeIds = game.firebaseLinks
             .filter((l) => l.firebaseAndroidApp.active)
             .map((l) => l.firebaseAndroidAppId);
@@ -165,6 +197,8 @@ export class TargetingService {
             defaultChannelId: game.defaultChannelId,
             topicName: null,
             estimatedInstallations: count,
+            androidEligible: android,
+            iosEligible: ios,
           };
         });
 
@@ -172,6 +206,19 @@ export class TargetingService {
         targetMode: CampaignTargetMode.SPECIFIC_DEVICES,
         totalEstimatedInstallations: validInstallations.length,
         affectedGames,
+        audienceSummary: {
+          selectedApplications: affectedGames.length,
+          totalRegisteredDevices: validInstallations.length,
+          eligibleSubscribers: validInstallations.length,
+          androidSubscribers: totalAndroid,
+          iosSubscribers: totalIos,
+          excludedSubscribers: 0,
+          invalidSubscriptions: 0,
+          estimatedRecipients: validInstallations.length,
+          geographicCoverage: 'Worldwide',
+          appliedFilters: [`Specific devices (${validInstallations.length})`],
+          calculatedAt: new Date().toISOString(),
+        },
       };
     }
 
@@ -232,7 +279,10 @@ export class TargetingService {
       });
     }
 
+    const activeFilter = input.segmentFilter ?? null;
     const resolved: ResolvedGameTarget[] = [];
+    const gameAppIdScope: Array<{ gameId: string; appIds: string[] }> = [];
+
     for (const g of games) {
       const activeLinks = g.firebaseLinks.filter((l) => l.firebaseAndroidApp.active);
       if (activeLinks.length === 0) {
@@ -245,9 +295,12 @@ export class TargetingService {
         });
       }
       const activeAppIds = activeLinks.map((l) => l.firebaseAndroidAppId);
+      gameAppIdScope.push({ gameId: g.id, appIds: activeAppIds });
 
       let topicName: string | null = null;
       let count = 0;
+      let androidEligible = 0;
+      let iosEligible = 0;
 
       if (input.targetMode === CampaignTargetMode.TOPIC) {
         topicName = input.topicName!.trim().toLowerCase();
@@ -270,13 +323,19 @@ export class TargetingService {
             },
           },
         });
+        androidEligible = count;
       } else {
-        const where = this.buildInstallationWhere(
-          g.id,
-          activeAppIds,
-          input.targetMode === CampaignTargetMode.SEGMENT ? input.segmentFilter : null,
-        );
-        count = await this.prisma.deviceInstallation.count({ where });
+        const where = this.buildInstallationWhere(g.id, activeAppIds, activeFilter);
+        const byPlatform = await this.prisma.deviceInstallation.groupBy({
+          by: ['platform'],
+          where,
+          _count: { _all: true },
+        });
+        for (const row of byPlatform) {
+          count += row._count._all;
+          if (row.platform === AppPlatform.ANDROID) androidEligible += row._count._all;
+          else if (row.platform === AppPlatform.IOS) iosEligible += row._count._all;
+        }
       }
 
       resolved.push({
@@ -289,6 +348,8 @@ export class TargetingService {
         defaultChannelId: g.defaultChannelId,
         topicName,
         estimatedInstallations: count,
+        androidEligible,
+        iosEligible,
       });
     }
 
@@ -299,11 +360,95 @@ export class TargetingService {
       });
     }
 
-    const totalEstimatedInstallations = resolved.reduce((acc, item) => acc + item.estimatedInstallations, 0);
+    const totalEstimatedInstallations = resolved.reduce(
+      (acc, item) => acc + item.estimatedInstallations,
+      0,
+    );
+    const androidSubscribers = resolved.reduce((acc, item) => acc + item.androidEligible, 0);
+    const iosSubscribers = resolved.reduce((acc, item) => acc + item.iosEligible, 0);
+
+    // Real database inventory across selected apps for honest Registered / Eligible / Invalid / Excluded breakdown
+    const selectedGameIds = gameAppIdScope.map((s) => s.gameId);
+    const allowedAppIdsByGame = new Map(gameAppIdScope.map((s) => [s.gameId, new Set(s.appIds)]));
+    const statusMatrix = await this.prisma.deviceInstallation.groupBy({
+      by: ['gameId', 'firebaseAndroidAppId', 'status', 'tokenStatus', 'permissionStatus'],
+      where: {
+        gameId: { in: selectedGameIds },
+        deletedAt: null,
+      },
+      _count: { _all: true },
+    });
+
+    let totalRegisteredDevices = 0;
+    let eligibleSubscribers = 0;
+    let invalidSubscriptions = 0;
+
+    for (const row of statusMatrix) {
+      const c = row._count._all;
+      totalRegisteredDevices += c;
+      if (row.tokenStatus !== 'VALID') {
+        invalidSubscriptions += c;
+      }
+      const linkedSet = allowedAppIdsByGame.get(row.gameId);
+      if (
+        linkedSet?.has(row.firebaseAndroidAppId) &&
+        row.status === 'ACTIVE' &&
+        row.tokenStatus === 'VALID' &&
+        row.permissionStatus !== 'DENIED'
+      ) {
+        eligibleSubscribers += c;
+      }
+    }
+
+    const excludedSubscribers = Math.max(
+      0,
+      totalRegisteredDevices - totalEstimatedInstallations - invalidSubscriptions,
+    );
+
+    const appliedFilters: string[] = [];
+    if (activeFilter?.platform) {
+      appliedFilters.push(
+        `Platform: ${activeFilter.platform === 'ANDROID' ? 'Android only' : 'iOS only'}`,
+      );
+    }
+    if (activeFilter?.countryCode?.trim()) {
+      appliedFilters.push(`Country: ${activeFilter.countryCode.trim().toUpperCase()}`);
+    }
+    if (activeFilter?.appVersion?.trim()) {
+      appliedFilters.push(`App version: ${activeFilter.appVersion.trim()}`);
+    }
+    if (activeFilter?.locale?.trim()) {
+      appliedFilters.push(`Locale: ${activeFilter.locale.trim()}`);
+    }
+    if (activeFilter?.permissionStatus) {
+      appliedFilters.push(`Permission: ${activeFilter.permissionStatus}`);
+    }
+    if (activeFilter?.activeWithinDays && activeFilter.activeWithinDays > 0) {
+      appliedFilters.push(`Active within ${activeFilter.activeWithinDays}d`);
+    }
+    if (activeFilter?.inactiveAtLeastDays && activeFilter.inactiveAtLeastDays > 0) {
+      appliedFilters.push(`Inactive ≥ ${activeFilter.inactiveAtLeastDays}d`);
+    }
+
     return {
       targetMode: input.targetMode,
       totalEstimatedInstallations,
       affectedGames: resolved,
+      audienceSummary: {
+        selectedApplications: resolved.length,
+        totalRegisteredDevices,
+        eligibleSubscribers,
+        androidSubscribers,
+        iosSubscribers,
+        excludedSubscribers,
+        invalidSubscriptions,
+        estimatedRecipients: totalEstimatedInstallations,
+        geographicCoverage: activeFilter?.countryCode?.trim()
+          ? activeFilter.countryCode.trim().toUpperCase()
+          : 'Worldwide',
+        appliedFilters,
+        calculatedAt: new Date().toISOString(),
+      },
     };
   }
 

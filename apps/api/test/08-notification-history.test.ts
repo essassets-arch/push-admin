@@ -296,5 +296,35 @@ describe('08 — Notification History, Remaining Users, Unique Clicks & CSV Expo
     expect(typeof ov.body.summary.newInstallationsInRange).toBe('number');
     expect(ov.body.range.fromDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(ov.body.range.toDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+
+    // Games list includes per-platform eligible counts & sync timestamp
+    const gRes = await request(ctx.app.getHttpServer())
+      .get('/api/v1/games?limit=10')
+      .set('Cookie', superCookie)
+      .expect(200);
+    expect(gRes.body.items.length).toBeGreaterThan(0);
+    expect(typeof gRes.body.items[0].androidEligibleCount).toBe('number');
+    expect(typeof gRes.body.items[0].iosEligibleCount).toBe('number');
+
+    // Single-game estimate with platform filter returns full real audienceSummary
+    const targetGame = gRes.body.items.find((g: { targetingEnabled: boolean }) => g.targetingEnabled);
+    expect(targetGame).toBeDefined();
+    const singleEst = await request(ctx.app.getHttpServer())
+      .post('/api/v1/campaigns/estimate')
+      .set('Cookie', superCookie)
+      .set('X-CSRF-Token', superCsrf)
+      .send({
+        targetMode: 'SINGLE_GAME',
+        gameIds: [targetGame.id],
+        segmentFilter: { platform: 'ANDROID' },
+      })
+      .expect(201);
+    expect(singleEst.body.affectedGames).toHaveLength(1);
+    expect(singleEst.body.affectedGames[0].gameId).toBe(targetGame.id);
+    expect(singleEst.body.audienceSummary.selectedApplications).toBe(1);
+    expect(singleEst.body.audienceSummary.iosSubscribers).toBe(0);
+    expect(singleEst.body.audienceSummary.appliedFilters).toContain('Platform: Android only');
+    expect(typeof singleEst.body.audienceSummary.totalRegisteredDevices).toBe('number');
+    expect(typeof singleEst.body.audienceSummary.invalidSubscriptions).toBe('number');
   });
 });

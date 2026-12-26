@@ -472,66 +472,132 @@ export class CampaignsService {
       });
     }
 
-    const [deliveryBreakdown, eventBreakdown, uniqueEventCounts, recentClicksRaw] =
-      await Promise.all([
-        this.prisma.notificationDelivery.groupBy({
-          by: ['status'],
-          where: { campaignId: id },
-          _count: { _all: true },
-        }),
-        this.prisma.notificationEvent.groupBy({
-          by: ['eventType'],
-          where: { campaignId: id },
-          _count: { _all: true },
-        }),
-        this.prisma.$queryRaw<
-          Array<{
-            confirmed_delivered: bigint;
-            impressions: bigint;
-            unique_clicks: bigint;
-            total_clicks: bigint;
-          }>
-        >(Prisma.sql`
-          SELECT
-            COUNT(DISTINCT installation_id) FILTER (
-              WHERE event_type IN ('notification_received', 'notification_displayed', 'notification_opened', 'notification_action_clicked')
-            ) AS confirmed_delivered,
-            COUNT(DISTINCT installation_id) FILTER (
-              WHERE event_type = 'notification_displayed'
-            ) AS impressions,
-            COUNT(DISTINCT installation_id) FILTER (
-              WHERE event_type IN ('notification_opened', 'notification_action_clicked')
-            ) AS unique_clicks,
-            COUNT(*) FILTER (
-              WHERE event_type IN ('notification_opened', 'notification_action_clicked')
-            ) AS total_clicks
-          FROM notification_events
-          WHERE campaign_id = ${id}::uuid
-        `),
-        this.prisma.notificationEvent.findMany({
-          where: {
-            campaignId: id,
-            eventType: { in: ['notification_opened', 'notification_action_clicked'] },
-          },
-          orderBy: { occurredAtUtc: 'desc' },
-          take: 25,
-          select: {
-            id: true,
-            eventType: true,
-            occurredAtUtc: true,
-            game: { select: { id: true, name: true } },
-            installation: {
-              select: {
-                id: true,
-                platform: true,
-                deviceModel: true,
-                appVersion: true,
-                fcmTokenMasked: true,
-              },
+    const [
+      deliveryBreakdownRows,
+      perGameDeliveryRows,
+      perGameEventRows,
+      eventBreakdown,
+      uniqueEventCounts,
+      recentClicksRaw,
+    ] = await Promise.all([
+      this.prisma.$queryRaw<Array<{ status: string; cnt: bigint }>>(Prisma.sql`
+        SELECT d.status::text AS status, COUNT(*) AS cnt
+        FROM notification_deliveries d
+        WHERE d.campaign_id = ${id}::uuid
+          AND NOT EXISTS (
+            SELECT 1 FROM notification_deliveries r WHERE r.retry_of_delivery_id = d.id
+          )
+        GROUP BY d.status
+      `),
+      this.prisma.$queryRaw<
+        Array<{
+          game_id: string;
+          submitted: bigint;
+          accepted: bigint;
+          failed: bigint;
+          invalid_tokens: bigint;
+          pending: bigint;
+        }>
+      >(Prisma.sql`
+        SELECT
+          d.game_id::text AS game_id,
+          COUNT(*) FILTER (WHERE d.status NOT IN ('QUEUED', 'CANCELLED')) AS submitted,
+          COUNT(*) FILTER (WHERE d.status = 'FCM_ACCEPTED') AS accepted,
+          COUNT(*) FILTER (WHERE d.status IN ('FAILED_PERMANENT', 'FAILED_TRANSIENT')) AS failed,
+          COUNT(*) FILTER (
+            WHERE d.status = 'FAILED_PERMANENT'
+              AND (
+                LOWER(COALESCE(d.error_code, '')) LIKE '%not-registered%'
+                OR LOWER(COALESCE(d.error_code, '')) LIKE '%unregistered%'
+                OR LOWER(COALESCE(d.error_code, '')) LIKE '%not-found%'
+                OR LOWER(COALESCE(d.error_code, '')) LIKE '%invalid-registration-token%'
+                OR LOWER(COALESCE(d.error_code, '')) LIKE '%invalid-fid%'
+              )
+          ) AS invalid_tokens,
+          COUNT(*) FILTER (WHERE d.status IN ('QUEUED', 'SUBMITTED')) AS pending
+        FROM notification_deliveries d
+        WHERE d.campaign_id = ${id}::uuid
+          AND NOT EXISTS (
+            SELECT 1 FROM notification_deliveries r WHERE r.retry_of_delivery_id = d.id
+          )
+        GROUP BY d.game_id
+      `),
+      this.prisma.$queryRaw<
+        Array<{
+          game_id: string;
+          confirmed_delivered: bigint;
+          unique_clicks: bigint;
+          total_clicks: bigint;
+        }>
+      >(Prisma.sql`
+        SELECT
+          e.game_id::text AS game_id,
+          COUNT(DISTINCT e.installation_id) FILTER (
+            WHERE e.event_type IN ('notification_received', 'notification_displayed', 'notification_opened', 'notification_action_clicked')
+          ) AS confirmed_delivered,
+          COUNT(DISTINCT e.installation_id) FILTER (
+            WHERE e.event_type IN ('notification_opened', 'notification_action_clicked')
+          ) AS unique_clicks,
+          COUNT(*) FILTER (
+            WHERE e.event_type IN ('notification_opened', 'notification_action_clicked')
+          ) AS total_clicks
+        FROM notification_events e
+        WHERE e.campaign_id = ${id}::uuid
+        GROUP BY e.game_id
+      `),
+      this.prisma.notificationEvent.groupBy({
+        by: ['eventType'],
+        where: { campaignId: id },
+        _count: { _all: true },
+      }),
+      this.prisma.$queryRaw<
+        Array<{
+          confirmed_delivered: bigint;
+          impressions: bigint;
+          unique_clicks: bigint;
+          total_clicks: bigint;
+        }>
+      >(Prisma.sql`
+        SELECT
+          COUNT(DISTINCT installation_id) FILTER (
+            WHERE event_type IN ('notification_received', 'notification_displayed', 'notification_opened', 'notification_action_clicked')
+          ) AS confirmed_delivered,
+          COUNT(DISTINCT installation_id) FILTER (
+            WHERE event_type = 'notification_displayed'
+          ) AS impressions,
+          COUNT(DISTINCT installation_id) FILTER (
+            WHERE event_type IN ('notification_opened', 'notification_action_clicked')
+          ) AS unique_clicks,
+          COUNT(*) FILTER (
+            WHERE event_type IN ('notification_opened', 'notification_action_clicked')
+          ) AS total_clicks
+        FROM notification_events
+        WHERE campaign_id = ${id}::uuid
+      `),
+      this.prisma.notificationEvent.findMany({
+        where: {
+          campaignId: id,
+          eventType: { in: ['notification_opened', 'notification_action_clicked'] },
+        },
+        orderBy: { occurredAtUtc: 'desc' },
+        take: 25,
+        select: {
+          id: true,
+          eventType: true,
+          occurredAtUtc: true,
+          game: { select: { id: true, name: true } },
+          installation: {
+            select: {
+              id: true,
+              platform: true,
+              deviceModel: true,
+              appVersion: true,
+              fcmTokenMasked: true,
             },
           },
-        }),
-      ]);
+        },
+      }),
+    ]);
 
     const deliveriesByStatus: Record<string, number> = {
       QUEUED: 0,
@@ -541,9 +607,12 @@ export class CampaignsService {
       FAILED_PERMANENT: 0,
       CANCELLED: 0,
     };
-    for (const row of deliveryBreakdown) {
-      deliveriesByStatus[row.status] = row._count._all;
+    for (const row of deliveryBreakdownRows) {
+      deliveriesByStatus[row.status] = Number(row.cnt);
     }
+
+    const perGameDelMap = new Map(perGameDeliveryRows.map((r) => [r.game_id, r]));
+    const perGameEvtMap = new Map(perGameEventRows.map((r) => [r.game_id, r]));
 
     const telemetry = {
       received: 0,
@@ -568,10 +637,41 @@ export class CampaignsService {
     const pct2 = (num: number, den: number) =>
       den > 0 ? Math.round((num / den) * 10000) / 100 : null;
 
+    const perApplicationBreakdown = campaign.targets.map((t) => {
+      const del = perGameDelMap.get(t.gameId);
+      const evt = perGameEvtMap.get(t.gameId);
+      const submitted = del ? Number(del.submitted) : 0;
+      const accepted = del ? Number(del.accepted) : 0;
+      const failed = del ? Number(del.failed) : 0;
+      const invalidTokens = del ? Number(del.invalid_tokens) : 0;
+      const pending = del ? Number(del.pending) : 0;
+      const appDelivered = evt ? Number(evt.confirmed_delivered) : 0;
+      const appClicks = evt ? Number(evt.unique_clicks) : 0;
+      const appTotalClicks = evt ? Number(evt.total_clicks) : 0;
+      return {
+        gameId: t.game.id,
+        gameName: t.game.name,
+        packageId: t.game.packageId,
+        targetedRecipients: t.estimatedInstallations,
+        submitted,
+        accepted,
+        confirmedDelivered: appDelivered > 0 ? appDelivered : null,
+        uniqueClicks: appClicks,
+        totalClicks: appTotalClicks,
+        notClicked: Math.max(0, accepted - appClicks),
+        failed,
+        invalidTokens,
+        pending,
+        acceptanceRatePct: pct2(accepted, submitted),
+        ctrPct: pct2(appClicks, accepted),
+      };
+    });
+
     return {
       ...campaign,
       deliveriesByStatus,
       telemetry,
+      perApplicationBreakdown,
       metrics: {
         targetedRecipients: campaign.estimatedTargetCount,
         submitted: campaign.submittedCount,
