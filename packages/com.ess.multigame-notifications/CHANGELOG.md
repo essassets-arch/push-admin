@@ -2,6 +2,21 @@
 
 All notable changes to the reusable ESS Multi-Game Push Notification Unity UPM package are recorded here.
 
+## [1.4.0] — 2026-12-27
+
+### Added
+- **Session Activity Heartbeats (`POST /api/v1/installations/heartbeat`):**
+  - Added `HeartbeatEndpointPath` and `SessionHeartbeatIntervalMinutes` (default `15`) to `ESSNotificationSettings`.
+  - Added `ESSInstallationHeartbeat`, `ESSNotificationApiClient.SendHeartbeatAsync`, and throttled `ESSInstallationRegistrar.SendSessionHeartbeatAsync`.
+  - `ESSNotificationManager` now sends a verified session heartbeat on initialization and throttled on app resume (`OnApplicationPause(false)`), even when the registration fingerprint is unchanged or notification permission is `DENIED`, fixing under-counted active players across all games.
+- **Complete Foreground, Background, Terminated & Offline Notification Telemetry:**
+  - Added `notificationId` propagation on `ESSNotificationTelemetryEvent` (matching backend `POST /api/v1/events/ingest`).
+  - Added bounded offline telemetry retry queue (`20` events in `PlayerPrefs`) in `ESSInstallationRegistrar.SendOrQueueTelemetryAsync` / `FlushPendingTelemetryAsync`, flushed automatically on startup and resume with backend idempotency (`campaignId:installationId:eventType`).
+  - `ESSNotificationManager` now reports both `notification_received` and `notification_displayed` on foreground arrival and `notification_opened` (with `notificationId`) on notification taps.
+  - Added native Android background/terminated telemetry (`ESSAndroidNotificationBridge.configureNativeTelemetry` + `reportNativeTelemetryAsync`) so `ESSFirebaseMessagingService.onMessageReceived` and `postSystemNotification` record `notification_received` and `notification_displayed` off the main thread over HTTPS even when Unity is not running.
+  - Updated `Documentation/IOS_RICH_NOTIFICATIONS.md` with iOS `UNNotificationServiceExtension` delivery receipt reporting (paired with always-on `mutable-content: 1` from the central backend).
+- **SDK Wire Header & Tests:** Bumped `X-ESS-SDK-Version` header to `1.4.0` and added 3 NUnit runtime tests covering heartbeats (including permission-denied devices), throttling, offline telemetry queue recovery, and `notificationId` serialization.
+
 ## [1.3.0] — 2026-12-26
 
 ### Added

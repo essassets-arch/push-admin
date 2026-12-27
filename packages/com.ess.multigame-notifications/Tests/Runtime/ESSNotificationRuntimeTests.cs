@@ -663,6 +663,75 @@ namespace ESS.MultiGameNotifications.Tests.Runtime
                 () => isDev);
         }
 
+        [Test]
+        public void Registrar_SendsSessionHeartbeatEvenWhenPermissionDenied_AndThrottlesRepeatCalls()
+        {
+            ESSNotificationSettings settings = CreateSettings("https://push-api.emperorsmartsolutions.com");
+            settings.SessionHeartbeatIntervalMinutes = 15;
+            var store = new InMemoryKeyValueStore();
+            var transport = new FakeHttpTransport(
+                ESSNotificationResult.Ok("OK", "{\"installationCredential\":\"ess_inst_hb_test_token\"}", 200),
+                ESSNotificationResult.Ok("OK", "{\"ok\":true}", 200));
+            var client = CreateClient(settings, transport, isDev: false);
+            var registrar = new ESSInstallationRegistrar(settings, client, store, (_, __) => Task.CompletedTask);
+
+            var reg = new ESSProviderRegistration { Identifier = "fid_hb_test_1234567890", RegistrationType = ESSRegistrationType.Fid };
+            registrar.SyncRegistrationAsync(
+                reg, settings.ExpectedPackageName, "1.0.40", "Android 15", "Pixel", "en", "Asia/Kolkata",
+                ESSNotificationPermissionState.Denied, CancellationToken.None).GetAwaiter().GetResult();
+
+            ESSNotificationResult hb1 = registrar.SendSessionHeartbeatAsync(
+                settings.ExpectedPackageName, "1.0.40", ESSNotificationPermissionState.Denied,
+                "Asia/Kolkata", CancellationToken.None, force: true).GetAwaiter().GetResult();
+            ESSNotificationResult hb2 = registrar.SendSessionHeartbeatAsync(
+                settings.ExpectedPackageName, "1.0.40", ESSNotificationPermissionState.Denied,
+                "Asia/Kolkata", CancellationToken.None, force: false).GetAwaiter().GetResult();
+
+            Assert.IsTrue(hb1.Success);
+            Assert.IsTrue(hb2.Success);
+            Assert.AreEqual("HEARTBEAT_THROTTLED", hb2.Code);
+            Assert.AreEqual(2, transport.Requests.Count);
+            Assert.IsTrue(transport.Requests[1].Url.EndsWith("/api/v1/installations/heartbeat"));
+            Assert.IsTrue(transport.Requests[1].Body.Contains("\"permissionStatus\":\"DENIED\""));
+            Assert.IsTrue(transport.Requests[1].Body.Contains("\"sdkVersion\":\"1.4.0\""));
+        }
+
+        [Test]
+        public void Registrar_QueuesFailedTelemetryOffline_AndFlushesCleanlyOnResume()
+        {
+            ESSNotificationSettings settings = CreateSettings("https://push-api.emperorsmartsolutions.com");
+            var store = new InMemoryKeyValueStore();
+            var transport = new FakeHttpTransport(
+                ESSNotificationResult.Fail("NET_503", "Offline", 503, true),
+                ESSNotificationResult.Ok("OK", "{\"recorded\":true}", 200));
+            var client = CreateClient(settings, transport, isDev: false);
+            var registrar = new ESSInstallationRegistrar(settings, client, store, (_, __) => Task.CompletedTask);
+
+            var evt = new ESSNotificationTelemetryEvent
+            {
+                campaignId = "11111111-2222-3333-4444-555555555555",
+                installationUuid = registrar.InstallationUuid,
+                packageName = settings.ExpectedPackageName,
+                eventType = "notification_opened",
+                notificationId = "fcm_msg_abc123",
+                payloadVersion = "1",
+                occurredAtUtc = DateTime.UtcNow.ToString("O")
+            };
+
+            ESSNotificationResult firstAttempt = registrar.SendOrQueueTelemetryAsync(evt, CancellationToken.None).GetAwaiter().GetResult();
+            Assert.IsFalse(firstAttempt.Success);
+            Assert.AreEqual(1, transport.Requests.Count);
+
+            // Simulate app restart / reconnect and flush queued telemetry
+            var restarted = new ESSInstallationRegistrar(settings, client, store, (_, __) => Task.CompletedTask);
+            restarted.FlushPendingTelemetryAsync(CancellationToken.None).GetAwaiter().GetResult();
+
+            Assert.AreEqual(2, transport.Requests.Count);
+            Assert.IsTrue(transport.Requests[1].Url.EndsWith("/api/v1/events/ingest"));
+            Assert.IsTrue(transport.Requests[1].Body.Contains("\"notificationId\":\"fcm_msg_abc123\""));
+            Assert.IsTrue(transport.Requests[1].Body.Contains("\"eventType\":\"notification_opened\""));
+        }
+
         private static ESSNotificationSettings CreateSettings(string backendUrl)
         {
             ESSNotificationSettings s;
@@ -683,6 +752,8 @@ namespace ESS.MultiGameNotifications.Tests.Runtime
             s.RegistrationEndpointPath = "/api/v1/installations/register";
             s.RevocationEndpointPath = "/api/v1/installations/revoke";
             s.TelemetryEndpointPath = "/api/v1/events/ingest";
+            s.HeartbeatEndpointPath = "/api/v1/installations/heartbeat";
+            s.SessionHeartbeatIntervalMinutes = 15;
             s.AllowCleartextHttpInDevBuilds = false;
             s.RequestTimeoutSeconds = 15;
             s.EnableNotifications = true;

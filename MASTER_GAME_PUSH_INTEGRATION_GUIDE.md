@@ -1,8 +1,25 @@
-# MASTER GAME PUSH INTEGRATION GUIDE
-## Complete End-to-End Blueprint, Code & Playbook for Integrating ESS Multi-Game Firebase Push Notifications Into Any Unity Android Game
+# MASTER GAME PUSH INTEGRATION GUIDE (`SDK v1.4.0` — Android & iOS)
+## Complete End-to-End Blueprint, Code & Playbook for Integrating ESS Multi-Game Firebase Push Notifications Into Any Unity Game
 
-> **Single Source of Reference for All 17 Approved Games & All Future ESS Games (#18+)**  
-> **Proven Production Reference:** `InkClash: Nonogram Duel` (`v2.2.5`, `versionCode 10` — 76/76 Unity tests, 24/24 forensic AAB checks, Firebase App Check Play Integrity + Google Play Integrity API linked, submitted to Google Play Production) & `Block Grid Zen` (`v1.1.0` — 49/49 Unity tests, physical S25 FE foreground/background/terminated FCM HTTP v1 FID delivery verified).
+> **Single Source of Reference for All 19 Registered Games & All Future ESS Games**  
+> **Current Shared Unity SDK:** `com.ess.multigame-notifications` **`v1.4.0`** (Android FID + Play Integrity App Check, iOS FCM + Apple App Attest, `TEXT`/`IMAGE`/`IMAGE_URL`, Session Activity Heartbeats, Foreground/Background/Terminated Telemetry, Offline Telemetry Retry Queue).  
+> **Portable Other-PC Drop-In Kit:** `D:\push-admin\dist-sdk\ESS_Push_SDK_v1.4.0_Portable_Kit.zip` *(zero secrets — safe to copy to any Mac or Windows build PC).*
+
+---
+
+## Quick 3-Minute Upgrade Guide (Existing Games on `v1.0.0–v1.3.0` → `v1.4.0`, e.g. Carrom Clash / InkClash / Block Grid Zen)
+
+If a game already has push notifications integrated (such as **Carrom Clash** on another PC), upgrading to **`v1.4.0`** requires **ZERO changes to gameplay, ads, `google-services.json`, `AndroidManifest.xml`, Gradle, or signing keys**:
+
+1. **Copy `ESS_Push_SDK_v1.4.0_Portable_Kit.zip`** onto your build PC and unzip it.
+2. **Replace the SDK folder** (`com.ess.multigame-notifications`) at the exact path referenced in your game's `Packages/manifest.json` (or update the `"file:..."` path in `Packages/manifest.json` to point to the unzipped `com.ess.multigame-notifications` folder).
+3. **Open the Unity project** (Unity automatically compiles `v1.4.0` with backward-compatible defaults: `HeartbeatEndpointPath = "/api/v1/installations/heartbeat"`, `SessionHeartbeatIntervalMinutes = 15`, `AutoOpenHttpsClickUrls = true`, offline telemetry queue enabled automatically!).
+4. *(Optional — recommended for iOS + Android cross-platform games like Carrom Clash):* In `ESSGamePushBootstrap.cs`, confirm `ProviderPreference = ESSPushProviderPreference.AutoDetect` so Android uses FID + Play Integrity and iOS uses APNs/FCM + App Attest automatically.
+5. **Run** `Emperor → Push Notifications → 2. Validate Push Setup Or Throw`, bump `versionName` / `versionCode` (or iOS `CFBundleVersion`), build your signed `.aab` / Xcode archive, run the Section 8.2 check, and upload to Play Console / App Store Connect!
+
+**What `v1.4.0` fixes automatically once players update:**
+- **Accurate `Active Players (24h / 7d / 30d)`** — sends a lightweight throttled heartbeat on launch & resume even if the player denied notifications or already registered earlier.
+- **Reliable Notification Click & Delivery Tracking** — reports `notification_received`, `notification_displayed`, and `notification_opened` (with `notificationId`), queues offline events in `PlayerPrefs` until network returns, and adds native Android background/terminated telemetry + iOS `UNNotificationServiceExtension` delivery receipt support.
 
 ---
 
@@ -26,11 +43,12 @@
 Every Unity Android game connects to **ONE** Firebase project, **ONE** reusable Unity UPM package, **ONE** central NestJS backend, **ONE** PostgreSQL 18 database, **ONE** BullMQ Redis 8 (`noeviction`) queue, and **ONE** Next.js Admin Panel:
 
 ```text
-  [Unity Android Game #1..#17+]
-   ├── Shared UPM SDK: com.ess.multigame-notifications (v1.1.0)
-   ├── Per-Game google-services.json (unique Android Package ID + Firebase Android App ID)
-   ├── Firebase Messaging (FID mode: firebase-bom:35.3.0 / firebase-messaging >= 25.1.0)
-   └── Firebase App Check (Play Integrity — ZERO static secrets inside APK/AAB!)
+  [Unity Android / iOS Game #1..#19+]
+   ├── Shared UPM SDK: com.ess.multigame-notifications (v1.4.0)
+   ├── Per-Game google-services.json (Android) & GoogleService-Info.plist (iOS)
+   ├── Firebase Messaging (Android FID mode: firebase-bom:35.3.0 / iOS APNs + FCM)
+   ├── Firebase App Check (Play Integrity on Android / App Attest on iOS — ZERO static secrets!)
+   └── Session Heartbeats (/installations/heartbeat) + Offline-Queued Telemetry (/events/ingest)
            │
            │ HTTPS POST /api/v1/installations/register
            │ Header: X-Firebase-AppCheck: <Google-signed Play Integrity JWT>
@@ -55,7 +73,7 @@ Every Unity Android game connects to **ONE** Firebase project, **ONE** reusable 
 | **Play Console Account** | `karanmack5356@gmail.com` (Org `5145311255474142610`) | Kept strictly as `Viewer` on GCP `403886749307` |
 | **Production Admin Panel URL** | `https://push.emperorsmartsolutions.com` | Credentials in `C:\Users\SYSTEM3\.ess-vault\push-firebase\prod-vps-admin-credentials.txt` |
 | **Production Backend API Base URL** | `https://push-api.emperorsmartsolutions.com` | `ALLOW_DEV_UNATTESTED_REGISTRATION=false`, `FCM_DRY_RUN=false` |
-| **Shared Unity UPM Package Path** | `D:\push-admin\packages\com.ess.multigame-notifications` | Package ID `com.ess.multigame-notifications` (`v1.2.0`), Namespace `ESS.MultiGameNotifications` (supports `TEXT`, `IMAGE` BigPictureStyle, and `IMAGE_URL` Click URL / Deep Link) |
+| **Shared Unity UPM Package Path** | `D:\push-admin\packages\com.ess.multigame-notifications` | Package ID `com.ess.multigame-notifications` (**`v1.4.0`**), Namespace `ESS.MultiGameNotifications` (Android + iOS, `TEXT`/`IMAGE`/`IMAGE_URL`, Session Heartbeats, Background & Offline-Queued Telemetry) |
 | **Per-Game `google-services.json` Vault** | `C:\Users\SYSTEM3\.ess-vault\push-firebase\per-game\<slug>\google-services.json` | Verified single-client JSON per game |
 | **Backend Service Account Vault** | `C:\Users\SYSTEM3\.ess-vault\push-firebase\firebase-service-account.json` | **BACKEND ONLY — NEVER place in Unity, APK, AAB, frontend, or Git!** |
 
@@ -76,7 +94,7 @@ Every Unity Android game connects to **ONE** Firebase project, **ONE** reusable 
 | # | Vault `<slug>` | `GameDisplayName` | `ExpectedPackageName` | `ExpectedFirebaseAppId` | `DefaultChannelId` | `GameDeepLinkScheme` | Cloud & Rollout Status |
 |---:|---|---|---|---|---|---|---|
 | 1 | `obsidrop` | `Obsidrop: Tower Smash 3D` | `com.obsidrop.game` | `1:403886749307:android:d1ef977f7ab863a996d4de` | `ess_obsidrop_alerts` | `obsidrop` | App Check + Play Integrity **ACTIVE** · Ready for Unity |
-| 2 | `carrom_clash` | `Carrom Clash` | `com.emperorsmartsolutions.carromclash` | `1:403886749307:android:ee1e52da3229272296d4de` | `ess_carrom_alerts` | `carromclash` | App Check + Play Integrity **ACTIVE** · Unity **`MIGRATION_HOLD`** (`carrom-clash-c3efc` untouched) |
+| 2 | `carrom_clash` | `Carrom Clash` | `com.emperorsmartsolutions.carromclash` | `1:403886749307:android:ee1e52da3229272296d4de` | `ess_carrom_alerts` | `carromclash` | **LIVE ON PLAY + iOS** (upgrade to SDK **`v1.4.0`** on next release for heartbeats & background telemetry) |
 | 3 | `tic_tac_toe` | `Tic Tac Toe` | `com.emperorsmartsolutions.com.tictalctoe` | `1:403886749307:android:16a2b18306e4620796d4de` | `ess_tictactoe_alerts` | `esstictactoe` | App Check + Play Integrity **ACTIVE** · Ready for Unity |
 | 4 | `chess_arena` | `Chess Arena` | `com.emperorsmartsolutions.com` | `1:403886749307:android:73ddd2fa3420a93996d4de` | `ess_chess_alerts` | `chessarena` | App Check + Play Integrity **ACTIVE** · `v1.0.8-c9` ready for Play |
 | 5 | `smack_sprint` | `Smack Sprint` | `com.smacksprint.runner` | `1:403886749307:android:a85543acf553842596d4de` | `ess_smacksprint_alerts` | `smacksprint` | App Check + Play Integrity **ACTIVE** · Ready for Unity |
@@ -97,25 +115,24 @@ Every Unity Android game connects to **ONE** Firebase project, **ONE** reusable 
 
 ---
 
-## 3. What the Shared Unity Package (`v1.1.0`) Already Handles
+## 3. What the Shared Unity Package (`v1.4.0`) Already Handles
 
-**NEVER copy or rewrite these files into individual games.** Reference `D:\push-admin\packages\com.ess.multigame-notifications` via UPM once, and every game automatically gets all 32 tested components:
+**NEVER copy or rewrite these files into individual games.** Reference `D:\push-admin\packages\com.ess.multigame-notifications` (or the unzipped folder from `ESS_Push_SDK_v1.4.0_Portable_Kit.zip`) via UPM once, and every game automatically gets all tested Android + iOS components:
 
 | Package File | Responsibility |
 | :--- | :--- |
-| `Runtime/Core/ESSNotificationManager.cs` | Singleton MonoBehaviour, Unity main-thread callback marshaling, `OnApplicationPause` permission-change & offline-retry flush, auto-wires Play Integrity App Check. |
-| `Runtime/Core/ESSNotificationInitializer.cs` | Validates `RuntimePackageName == ExpectedPackageName` (prevents cross-game mistakes), initializes provider, flushes offline retries, triggers one-time Android 13+ permission prompt. |
-| `Runtime/Core/ESSFirebaseService.cs` | Resolves `NativeAndroidFidBridge` (default) or optional `ESS_FIREBASE_UNITY_SDK` adapter. |
-| `Runtime/Core/ESSInstallationRegistrar.cs` | Stable `installationUuid` persistence, exponential backoff offline retry queue, deduplicated HTTPS registration, FID refresh, permission sync, and revocation. |
-| `Runtime/Core/ESSNotificationSettings.cs` | Non-secret `ScriptableObject` configuration (`ExpectedPackageName`, `ExpectedFirebaseAppId`, `BackendBaseUrl`, `EnablePlayIntegrityAppCheck`, `PermissionPromptMode`, channels, deep-link allowlist). |
-| `Runtime/Networking/ESSAndroidAppCheckAttestationProvider.cs` | Fetches & caches short-lived Firebase App Check Play Integrity JWTs (with 60s expiry safety buffer; never logs raw JWTs). |
-| `Runtime/Networking/ESSNotificationApiClient.cs` | Enforces HTTPS-only in Release builds, attaches `X-Firebase-AppCheck` / `Authorization: Bearer ess_inst_...`, `X-ESS-Nonce`, `X-ESS-SDK-Version: 1.1.0`. |
-| `Runtime/Handlers/ESSForegroundNotificationHandler.cs` | Delivers foreground messages cleanly to Unity + reports honest `notification_received` telemetry. |
-| `Runtime/Handlers/ESSNotificationOpenHandler.cs` | Validates notification deep links against allowlist (never hijacks OAuth schemes) + reports `notification_opened` telemetry. |
-| `Runtime/Plugins/Android/ESSAndroidNotificationBridge.java` | Native Java bridge: `FirebaseMessaging.register()` (FID mode), `PlayIntegrityAppCheckProviderFactory`, Android 8+ channel creation, Android 13+ `POST_NOTIFICATIONS` prompt, cold-start launch Intent parsing, redacted Logcat. |
-| `Runtime/Plugins/Android/ESSFirebaseMessagingService.java` | `FirebaseMessagingService` subclass implementing `onRegistered(String fid)`, `onUnregistered`, `onMessageReceived`. |
+| `Runtime/Core/ESSNotificationManager.cs` | Singleton MonoBehaviour, Unity main-thread callback marshaling, startup & resume session heartbeats, offline telemetry flush, `OnApplicationPause` permission sync, foreground `notification_received` + `notification_displayed`, tap `notification_opened`, auto-wires Android Play Integrity & iOS App Attest. |
+| `Runtime/Core/ESSNotificationInitializer.cs` | Validates `RuntimePackageName == ExpectedPackageName` (prevents cross-game mistakes), initializes Android/iOS provider, flushes offline retries, triggers one-time OS notification permission prompt. |
+| `Runtime/Core/ESSFirebaseService.cs` | Auto-resolves `NativeAndroidFidBridge` (Android), `ESSiOSPushProvider` (iOS), or safe `EditorNoOpPushProvider` (Editor). |
+| `Runtime/Core/ESSInstallationRegistrar.cs` | Stable `installationUuid` persistence, exponential backoff offline retry queue, deduplicated HTTPS registration, throttled session heartbeat (`SendSessionHeartbeatAsync`), bounded offline telemetry retry queue (`20` events), FID/token refresh, and revocation. |
+| `Runtime/Core/ESSNotificationSettings.cs` | Non-secret `ScriptableObject` configuration (Android + iOS App IDs, `BackendBaseUrl`, `HeartbeatEndpointPath`, `SessionHeartbeatIntervalMinutes`, `EnablePlayIntegrityAppCheck`, `EnableAppleAppCheck`, `PermissionPromptMode`, channels, deep-link & HTTPS click allowlist). |
+| `Runtime/Networking/ESSAndroidAppCheckAttestationProvider.cs` & `ESSiOSAppCheckAttestationProvider.cs` | Fetches & caches short-lived Firebase App Check JWTs (Play Integrity on Android, App Attest / DeviceCheck on iOS; never logs raw JWTs). |
+| `Runtime/Networking/ESSNotificationApiClient.cs` | Enforces HTTPS-only in Release builds, attaches `X-Firebase-AppCheck` / `Authorization: Bearer ess_inst_...`, `X-ESS-SDK-Version: 1.4.0`, and calls `/register`, `/heartbeat`, `/events/ingest`, `/revoke`. |
+| `Runtime/Handlers/ESSForegroundNotificationHandler.cs` & `ESSNotificationOpenHandler.cs` | Handles foreground messages, validates deep links + safe public `https://` click URLs (never hijacks OAuth schemes), and reports deduplicated telemetry with `notificationId`. |
+| `Runtime/Plugins/Android/ESSAndroidNotificationBridge.java` & `ESSFirebaseMessagingService.java` | Native Android FID registration, Play Integrity App Check, BigPictureStyle image rendering, Android 8+ channels, Android 13+ permission prompt, cold-start tap parsing, and off-main-thread native background/terminated telemetry (`configureNativeTelemetry` + `reportNativeTelemetryAsync`). |
+| `Runtime/Plugins/iOS/ESSiOSNotificationBridge.h` & `.mm` + `Editor/ESSiOSPostProcessBuild.cs` | Native iOS APNs + `FIRMessaging` + `FIRAppCheck` bridge, Xcode Push capability + `-ObjC` + `Podfile` auto-injector, and `IOS_RICH_NOTIFICATIONS.md` Notification Service Extension telemetry snippet. |
 | `Runtime/Plugins/Android/proguard-ess-notifications.pro` | R8 / ProGuard `-keep` rules for JNI bridge, `FirebaseMessaging`, and `FirebaseAppCheck` Play Integrity reflection. |
-| `Editor/ESSNotificationValidator.cs` | Pre-build validator & `ESSAndroidGradlePostprocessor` (automatically validates `google-services.json` package + Firebase App ID + copies `google-services.json` into Gradle `:launcher` at build time!). |
+| `Editor/ESSNotificationValidator.cs` | Pre-build validator & Gradle/Xcode postprocessors (`google-services.json` + `GoogleService-Info.plist` validation, forbidden secret/key scanner). |
 
 ---
 
@@ -407,6 +424,8 @@ namespace ESS.GamePush
             settings.RegistrationEndpointPath  = "/api/v1/installations/register";
             settings.RevocationEndpointPath    = "/api/v1/installations/revoke";
             settings.TelemetryEndpointPath     = "/api/v1/events/ingest";
+            settings.HeartbeatEndpointPath     = "/api/v1/installations/heartbeat";
+            settings.SessionHeartbeatIntervalMinutes = 15;
             settings.AllowCleartextHttpInDevBuilds = false;
 
             settings.EnableNotifications       = true;
@@ -417,18 +436,21 @@ namespace ESS.GamePush
 #else
             settings.EnableDebugLogging        = false;
 #endif
-            settings.ProviderPreference        = ESSPushProviderPreference.NativeAndroidFidBridge;
+            // AutoDetect picks NativeAndroidFidBridge on Android and ESSiOSPushProvider on iOS cleanly
+            settings.ProviderPreference        = ESSPushProviderPreference.AutoDetect;
 
-            // Production Play Integrity App Check (ZERO static secrets inside APK/AAB)
+            // Production App Check (Play Integrity on Android / App Attest on iOS — ZERO static secrets)
             settings.EnablePlayIntegrityAppCheck  = true;
+            settings.EnableAppleAppCheck          = true;
             settings.AllowDebugAppCheckInDevBuilds = false;
 
-            // Prompt Android 13-17 POST_NOTIFICATIONS cleanly ONCE on first launch (never nags if denied)
+            // Prompt Android 13-17 / iOS notification permission cleanly ONCE on first launch
             settings.PermissionPromptMode      = ESSPermissionPromptMode.PromptOnceOnFirstInit;
             settings.DefaultChannelId          = DefaultChannelId;
             settings.DefaultChannelName        = DefaultChannelName;
             settings.DefaultChannelDescription = $"Daily rewards, events, and updates for {GameDisplayName}.";
             settings.AllowedDeepLinkSchemes    = new[] { "essgame", GameDeepLinkScheme, "https" };
+            settings.AutoOpenHttpsClickUrls    = true;
             settings.ReservedNonPushDeepLinkPrefixes = new[] { "carromclash://oauth" };
 
             IESSAttestationProvider attestationProvider = null;
@@ -568,19 +590,23 @@ namespace ESS.GamePush.Editor
             asset.RegistrationEndpointPath      = "/api/v1/installations/register";
             asset.RevocationEndpointPath        = "/api/v1/installations/revoke";
             asset.TelemetryEndpointPath         = "/api/v1/events/ingest";
+            asset.HeartbeatEndpointPath         = "/api/v1/installations/heartbeat";
+            asset.SessionHeartbeatIntervalMinutes = 15;
             asset.AllowCleartextHttpInDevBuilds = false;
             asset.EnableNotifications           = true;
             asset.EnableBackendRegistration     = true;
             asset.EnableTelemetryReporting      = true;
             asset.EnableDebugLogging            = false;
-            asset.ProviderPreference            = ESSPushProviderPreference.NativeAndroidFidBridge;
+            asset.ProviderPreference            = ESSPushProviderPreference.AutoDetect;
             asset.EnablePlayIntegrityAppCheck   = true;
+            asset.EnableAppleAppCheck           = true;
             asset.AllowDebugAppCheckInDevBuilds = false;
             asset.PermissionPromptMode          = ESSPermissionPromptMode.PromptOnceOnFirstInit;
             asset.DefaultChannelId              = DefaultChannelId;
             asset.DefaultChannelName            = DefaultChannelName;
             asset.DefaultChannelDescription     = $"Daily rewards, events, and updates for {GameDisplayName}.";
             asset.AllowedDeepLinkSchemes        = new[] { "essgame", GameDeepLinkScheme, "https" };
+            asset.AutoOpenHttpsClickUrls        = true;
             asset.ReservedNonPushDeepLinkPrefixes = new[] { "carromclash://oauth" };
 
             EditorUtility.SetDirty(asset);
@@ -817,7 +843,7 @@ D:\push-admin\MASTER_GAME_PUSH_INTEGRATION_GUIDE.md
 
 Requirements:
 1. First perform a read-only audit of this Unity project (Unity version, exact Package ID, existing Firebase/AdMob/UMP/Unity Ads/Notification libraries, Gradle templates, AndroidManifest.xml, signing keystore, and existing git status).
-2. Reference the existing shared UPM package D:\push-admin\packages\com.ess.multigame-notifications (v1.1.0, namespace ESS.MultiGameNotifications) in Packages/manifest.json via relative file: path — DO NOT duplicate any SDK C# or Java classes.
+2. Reference the existing shared UPM package D:\push-admin\packages\com.ess.multigame-notifications (v1.4.0, namespace ESS.MultiGameNotifications) in Packages/manifest.json via relative file: path — DO NOT duplicate any SDK C# or Java classes.
 3. Copy ONLY this game's verified single-client google-services.json from C:\Users\SYSTEM3\.ess-vault\push-firebase\per-game\<slug>\google-services.json into Assets/Plugins/Android/google-services.json (back up any existing file first).
 4. Merge AndroidManifest.xml and Gradle templates (firebase-bom:35.3.0, firebase-messaging, firebase-appcheck-playintegrity, google-services plugin) while 100% preserving existing gameplay, scenes, AdMob App IDs/units, UMP, audio, deep links, and signing configs.
 5. Add Assets/Scripts/Push/ESSGamePushBootstrap.cs (with PromptOnceOnFirstInit + EnablePlayIntegrityAppCheck = true + https://push-api.emperorsmartsolutions.com) and Assets/Scripts/Push/Editor/ESSGamePushEditorHelper.cs using the exact 6 constants from Section 2 of the guide.
