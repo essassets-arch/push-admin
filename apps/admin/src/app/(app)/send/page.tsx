@@ -345,6 +345,7 @@ function SendComposerContent() {
             const tpl = tRes.items.find((t) => t.id === preselectedTemplateId);
             if (tpl) {
               setSelectedTemplateId(tpl.id);
+              setTemplateVars({});
               setNotificationType(inferTemplateNotificationType(tpl));
               setTitle(tpl.title);
               setBody(tpl.body);
@@ -352,6 +353,14 @@ function SendComposerContent() {
               setImageUrl(tpl.imageUrl || '');
               setClickUrl(tpl.clickUrl || tpl.deepLink || '');
               setCampaignName(`${tpl.name} Campaign`);
+              if (
+                !preselectedGameId &&
+                tpl.gameId &&
+                eligible.some((g) => g.id === tpl.gameId)
+              ) {
+                setAudienceMode('SINGLE_GAME');
+                setSelectedGameIds([tpl.gameId]);
+              }
             }
           }
         } else {
@@ -524,22 +533,40 @@ function SendComposerContent() {
     [templates, selectedTemplateId],
   );
 
+  const applyTemplateValues = useCallback(
+    (tpl: TemplateItem, vars: Record<string, string>, showToast = false) => {
+      const inferredType = inferTemplateNotificationType(tpl);
+      setNotificationType(inferredType);
+      setTitle(renderTemplateString(tpl.title, vars));
+      setBody(renderTemplateString(tpl.body, vars));
+      setLanguage(tpl.language);
+      setImageUrl(tpl.imageUrl || '');
+      setClickUrl(tpl.clickUrl || tpl.deepLink || '');
+      if (!campaignName.trim() || campaignName.endsWith(' Campaign')) {
+        setCampaignName(`${tpl.name} Campaign`);
+      }
+      const payloadEntries = Object.entries(tpl.customPayloadJson || {}).map(([k, v]) => ({
+        key: k,
+        value: String(v),
+      }));
+      if (payloadEntries.length > 0) setCustomDataPairs(payloadEntries);
+      if (showToast) {
+        pushToast({
+          type: 'info',
+          title: 'Template applied',
+          message:
+            tpl.variablesSchemaJson.length > 0
+              ? 'Fill in the placeholder fields below to customize before sending.'
+              : 'Review preview before sending.',
+        });
+      }
+    },
+    [campaignName, pushToast],
+  );
+
   const applyTemplate = () => {
     if (!selectedTemplate) return;
-    const inferredType = inferTemplateNotificationType(selectedTemplate);
-    setNotificationType(inferredType);
-    setTitle(renderTemplateString(selectedTemplate.title, templateVars));
-    setBody(renderTemplateString(selectedTemplate.body, templateVars));
-    setLanguage(selectedTemplate.language);
-    setImageUrl(selectedTemplate.imageUrl || '');
-    setClickUrl(selectedTemplate.clickUrl || selectedTemplate.deepLink || '');
-    if (!campaignName.trim()) setCampaignName(`${selectedTemplate.name} Campaign`);
-    const payloadEntries = Object.entries(selectedTemplate.customPayloadJson || {}).map(([k, v]) => ({
-      key: k,
-      value: String(v),
-    }));
-    if (payloadEntries.length > 0) setCustomDataPairs(payloadEntries);
-    pushToast({ type: 'info', title: 'Template applied', message: 'Review preview before sending.' });
+    applyTemplateValues(selectedTemplate, templateVars, true);
   };
 
   const buildCustomDataObject = (): Record<string, string> => {
@@ -630,8 +657,8 @@ function SendComposerContent() {
         body: body.trim(),
         imageUrl: includeImage ? imageUrlTrimmed : undefined,
         category,
-        clickUrl: includeClick ? clickUrlTrimmed : undefined,
-        deepLink: includeClick ? clickUrlTrimmed : undefined,
+        clickUrl: includeClick ? clickUrlTrimmed : clickUrlTrimmed || undefined,
+        deepLink: clickUrlTrimmed || undefined,
         customData: buildCustomDataObject(),
         language,
         priority,
@@ -1350,8 +1377,21 @@ function SendComposerContent() {
                 aria-label="Start from a notification template"
                 value={selectedTemplateId}
                 onChange={(e) => {
-                  setSelectedTemplateId(e.target.value);
+                  const nextId = e.target.value;
+                  setSelectedTemplateId(nextId);
                   setTemplateVars({});
+                  const tpl = templates.find((t) => t.id === nextId);
+                  if (tpl) {
+                    applyTemplateValues(tpl, {}, false);
+                    if (
+                      tpl.gameId &&
+                      selectedGameIds.length === 0 &&
+                      eligibleGames.some((g) => g.id === tpl.gameId)
+                    ) {
+                      setAudienceMode('SINGLE_GAME');
+                      setSelectedGameIds([tpl.gameId]);
+                    }
+                  }
                 }}
                 className={`${INPUT_CLS} flex-1`}
               >
@@ -1364,7 +1404,7 @@ function SendComposerContent() {
               </select>
               {selectedTemplate && (
                 <Button variant="secondary" size="sm" className="h-10 shrink-0" onClick={applyTemplate}>
-                  Apply to Composer
+                  Reset to Template
                 </Button>
               )}
             </div>
@@ -1378,10 +1418,13 @@ function SendComposerContent() {
                     </label>
                     <input
                       value={templateVars[varName] || ''}
-                      onChange={(e) =>
-                        setTemplateVars((prev) => ({ ...prev, [varName]: e.target.value }))
-                      }
-                      placeholder={`Value for ${varName}`}
+                      onChange={(e) => {
+                        const nextVars = { ...templateVars, [varName]: e.target.value };
+                        setTemplateVars(nextVars);
+                        setTitle(renderTemplateString(selectedTemplate.title, nextVars));
+                        setBody(renderTemplateString(selectedTemplate.body, nextVars));
+                      }}
+                      placeholder={`Enter value for ${varName}`}
                       className={INPUT_SM_CLS}
                     />
                   </div>

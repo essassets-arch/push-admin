@@ -70,7 +70,14 @@ export class TemplatesService {
     const variables = Array.from(new Set([...titleCheck.variables, ...bodyCheck.variables]));
 
     if (input.notificationType === NotificationType.TEXT) {
-      return { variables, notificationType: NotificationType.TEXT, imageUrl: null, clickUrl: null, deepLink: null };
+      // Preserve optional in-game deep link / click URL on Normal Text templates (e.g. essgame://rewards)
+      return {
+        variables,
+        notificationType: NotificationType.TEXT,
+        imageUrl: null,
+        clickUrl: rawClick,
+        deepLink: rawClick,
+      };
     }
     if (input.notificationType === NotificationType.IMAGE) {
       if (!rawImage) {
@@ -79,7 +86,13 @@ export class TemplatesService {
           message: 'Promotional Image URL is required for Image templates.',
         });
       }
-      return { variables, notificationType: NotificationType.IMAGE, imageUrl: rawImage, clickUrl: null, deepLink: null };
+      return {
+        variables,
+        notificationType: NotificationType.IMAGE,
+        imageUrl: rawImage,
+        clickUrl: rawClick,
+        deepLink: rawClick,
+      };
     }
     if (input.notificationType === NotificationType.IMAGE_URL) {
       if (!rawImage) {
@@ -124,6 +137,7 @@ export class TemplatesService {
     limit?: number;
     gameId?: string;
     language?: string;
+    notificationType?: string;
     search?: string;
     preset?: string;
     from?: string;
@@ -143,6 +157,12 @@ export class TemplatesService {
       where.gameId = params.gameId;
     }
     if (params.language) where.language = params.language;
+    if (
+      params.notificationType &&
+      Object.values(NotificationType).includes(params.notificationType as NotificationType)
+    ) {
+      where.notificationType = params.notificationType as NotificationType;
+    }
     if (range) {
       where.updatedAt = { gte: range.from, lte: range.to };
     }
@@ -228,6 +248,11 @@ export class TemplatesService {
   ) {
     const existing = await this.prisma.notificationTemplate.findFirst({ where: { id, deletedAt: null } });
     if (!existing) throw new NotFoundException({ code: 'TEMPLATE_NOT_FOUND', message: 'Template not found.' });
+
+    if (dto.gameId) {
+      const game = await this.prisma.game.findFirst({ where: { id: dto.gameId, deletedAt: null } });
+      if (!game) throw new NotFoundException({ code: 'GAME_NOT_FOUND', message: 'Associated game not found.' });
+    }
 
     const nextType = dto.notificationType ?? existing.notificationType;
     const nextTitle = dto.title !== undefined ? dto.title.trim() : existing.title;

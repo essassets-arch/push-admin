@@ -66,7 +66,7 @@ D:\push-admin\
 | 10 | `game_sdk_keys` | Per-game hashed HMAC registration secret (`key_prefix`, `secret_hash` / encrypted key ref) for authenticating Unity installation calls |
 | 11 | `device_installations` | Independent per-game installation UUID, `identifier_type` (`FID`/`FCM_TOKEN`), AES-256-GCM encrypted `firebase_installation_id_ciphertext` / `fcm_token_ciphertext`, SHA-256 hashes, masked preview, `sdk_version`, `attestation_status`, short-lived `installation_credential_hash`, `permission_status`, `token_status`, `status` |
 | 12 | `game_topic_subscriptions` | Game-namespaced FCM topic subscriptions (`ess_game_<slug>_<topic>`) per installation |
-| 13 | `notification_templates` | Reusable EN / HI / multi-language templates with `notification_type` (`TEXT`/`IMAGE`/`IMAGE_URL`), `click_url`, and validated `{{var}}` schema |
+| 13 | `notification_templates` | Reusable EN / HI / GU templates with `notification_type` (`TEXT`/`IMAGE`/`IMAGE_URL`), optional `deep_link`/`click_url` preserved on all types, `GET /api/v1/templates?notificationType=...` filter, and validated `{{var}}` schema |
 | 14 | `notification_campaigns` | Campaigns with `notification_type` (`TEXT`/`IMAGE`/`IMAGE_URL`), `image_url`, `click_url`, `deep_link`, `target_installation_ids_json` (for `SPECIFIC_DEVICES`), status lifecycle, custom data payload, and idempotency key |
 | 15 | `notification_targets` | Normalized campaign target rows (`ALL_GAMES`, `SINGLE_GAME`, `SELECTED_GAMES`, `SPECIFIC_DEVICES`, `TOPIC`, `SEGMENT`) linked via FK to `games` |
 | 16 | `scheduled_notifications` | PostgreSQL source of truth for scheduled UTC timestamps, `Asia/Kolkata` display timezone, BullMQ `job_id`, reconciliation status |
