@@ -58,7 +58,13 @@ import {
 } from '@/components/ui/DateRangeFilterBar';
 import { ApiError, apiFetch } from '@/lib/api-client';
 import { useAnalyticsRealtime } from '@/hooks/useAnalyticsRealtime';
-import { formatIstDateTime, formatNumber, formatPercent, humanStatusLabel } from '@/lib/format';
+import {
+  formatIstDateTime,
+  formatNumber,
+  formatPercent,
+  humanFailureReason,
+  humanStatusLabel,
+} from '@/lib/format';
 import type {
   GameListItem,
   PublisherAnalyticsResponse,
@@ -1281,7 +1287,7 @@ export default function AnalyticsPage() {
             <Card className="lg:col-span-4">
               <h2 className="font-display text-base font-bold text-[#0E1117]">Failure Diagnostics</h2>
               <p className="mt-0.5 mb-4 text-xs text-[#8E95A9]">
-                Actual send failure codes recorded in {activePresetLabel}.
+                Why notifications could not be delivered in {activePresetLabel}.
               </p>
               {pub.errorBreakdown.length === 0 ? (
                 <div className="rounded-[18px] border border-dashed border-[#DDE1EE] bg-[#FAFBFD] p-8 text-center text-xs text-[#8E95A9]">
@@ -1289,24 +1295,32 @@ export default function AnalyticsPage() {
                 </div>
               ) : (
                 <div className="space-y-2.5">
-                  {pub.errorBreakdown.map((errRow) => (
-                    <div
-                      key={`${errRow.errorCode}-${errRow.status}`}
-                      className="flex items-center justify-between rounded-[18px] border border-[#ECEEF5] bg-[#FAFBFD] p-3.5 text-xs"
-                    >
-                      <div className="min-w-0 pr-2">
-                        <p className="truncate font-mono font-semibold text-[#0E1117]">
-                          {errRow.errorCode}
-                        </p>
-                        <div className="mt-1.5">
-                          <StatusBadge status={errRow.status} />
+                  {pub.errorBreakdown.map((errRow) => {
+                    const info = humanFailureReason(errRow.errorCode, errRow.status);
+                    return (
+                      <div
+                        key={`${errRow.errorCode}-${errRow.status}`}
+                        className="flex items-start justify-between gap-3 rounded-[18px] border border-[#ECEEF5] bg-[#FAFBFD] p-3.5 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-semibold text-[#0E1117]">{info.title}</p>
+                          <p className="mt-1 leading-relaxed text-[11px] text-[#5D657A]">
+                            {info.description}
+                          </p>
+                          <div className="mt-2">
+                            <StatusBadge status={info.badgeStatus} label={info.badgeLabel} />
+                          </div>
                         </div>
+                        <span
+                          className={`shrink-0 font-display text-xl font-bold tabular-nums ${
+                            info.isAutoCleaned ? 'text-[#B45309]' : 'text-[#DC2626]'
+                          }`}
+                        >
+                          {formatNumber(errRow.count)}
+                        </span>
                       </div>
-                      <span className="font-display text-xl font-bold text-[#DC2626] tabular-nums">
-                        {formatNumber(errRow.count)}
-                      </span>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </Card>

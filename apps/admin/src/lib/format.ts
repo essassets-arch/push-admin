@@ -148,3 +148,93 @@ export function languageLabel(code: string): string {
       return code.toUpperCase();
   }
 }
+
+export interface HumanFailureReason {
+  title: string;
+  description: string;
+  badgeLabel: string;
+  badgeStatus: string;
+  isAutoCleaned: boolean;
+}
+
+export function humanFailureReason(
+  errorCode: string | null | undefined,
+  status: string,
+): HumanFailureReason {
+  const code = (errorCode || '').toLowerCase();
+
+  if (
+    code.includes('installation-id-not-registered') ||
+    code.includes('registration-token-not-registered') ||
+    code.includes('not-registered') ||
+    code.includes('unregistered') ||
+    code.includes('not-found')
+  ) {
+    return {
+      title: 'App Uninstalled or Subscription Expired',
+      description: 'Device no longer accepts push alerts. Auto-cleaned so future sends skip it.',
+      badgeLabel: 'Auto-Cleaned',
+      badgeStatus: 'PAUSED',
+      isAutoCleaned: true,
+    };
+  }
+
+  if (code.includes('invalid-registration-token') || code.includes('invalid-fid')) {
+    return {
+      title: 'Invalid Device Subscription',
+      description: 'Push subscription was rejected as invalid and excluded from future sends.',
+      badgeLabel: 'Auto-Cleaned',
+      badgeStatus: 'PAUSED',
+      isAutoCleaned: true,
+    };
+  }
+
+  if (
+    code.includes('mismatched-credential') ||
+    code.includes('sender-id-mismatch') ||
+    code.includes('third-party-auth-error') ||
+    code.includes('invalid-package-name')
+  ) {
+    return {
+      title: 'App Configuration Mismatch',
+      description: 'Verify this app’s push setup and credentials in Games.',
+      badgeLabel: 'Action Needed',
+      badgeStatus: 'FAILED_PERMANENT',
+      isAutoCleaned: false,
+    };
+  }
+
+  if (code.includes('payload-size-limit-exceeded') || code.includes('invalid-argument')) {
+    return {
+      title: 'Notification Content Rejected',
+      description: 'Message payload exceeded size limits or contained an unsupported field.',
+      badgeLabel: 'Content Issue',
+      badgeStatus: 'FAILED_PERMANENT',
+      isAutoCleaned: false,
+    };
+  }
+
+  if (
+    status === 'FAILED_TRANSIENT' ||
+    code.includes('unavailable') ||
+    code.includes('internal-error') ||
+    code.includes('quota-exceeded') ||
+    code.includes('timeout')
+  ) {
+    return {
+      title: 'Temporary Service Delay',
+      description: 'Push service was temporarily busy. Eligible for safe retry.',
+      badgeLabel: 'Retryable',
+      badgeStatus: 'FAILED_TRANSIENT',
+      isAutoCleaned: false,
+    };
+  }
+
+  return {
+    title: 'Delivery Rejected',
+    description: 'The push service could not accept this message for delivery.',
+    badgeLabel: humanStatusLabel(status),
+    badgeStatus: status,
+    isAutoCleaned: false,
+  };
+}
