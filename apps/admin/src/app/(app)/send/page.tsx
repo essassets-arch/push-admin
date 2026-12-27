@@ -34,7 +34,6 @@ import {
 import {
   isSafeClickUrl,
   isSafePublicHttpsUrl,
-  renderTemplateString,
 } from '@ess-push/shared';
 import { useAuth } from '@/components/auth/AuthContext';
 import {
@@ -148,6 +147,70 @@ function inferTemplateNotificationType(tpl: TemplateItem): NotificationType {
   return 'TEXT';
 }
 
+const PLACEHOLDER_TOKEN_RE = /\{\{\s*([a-zA-Z_][a-zA-Z0-9_]{0,31})\s*\}\}/g;
+
+function extractPlaceholders(text: string): string[] {
+  const found = new Set<string>();
+  for (const match of text.matchAll(PLACEHOLDER_TOKEN_RE)) {
+    if (match[1]) found.add(match[1]);
+  }
+  return Array.from(found);
+}
+
+function humanPlaceholderLabel(varName: string): string {
+  return varName
+    .split('_')
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}
+
+function getSuggestedPlaceholderValue(varName: string, lang: string): string {
+  const key = varName.trim().toLowerCase();
+  const normalizedLang = (lang || 'en').trim().toLowerCase();
+  if (key === 'player_name' || key === 'user_name' || key === 'name') {
+    if (normalizedLang === 'hi') return 'चैंपियन';
+    if (normalizedLang === 'gu') return 'ચેમ્પિયન';
+    return 'Champion';
+  }
+  if (key === 'reward_coins' || key === 'coins' || key === 'bonus_coins' || key === 'bonus_amount') {
+    return '500';
+  }
+  if (key === 'tournament_name' || key === 'event_name') {
+    if (normalizedLang === 'hi') return 'वीकेंड क्लैश';
+    if (normalizedLang === 'gu') return 'વીકેન્ડ ક્લેશ';
+    return 'Weekend Clash';
+  }
+  if (key === 'end_time' || key === 'deadline') {
+    if (normalizedLang === 'hi') return 'रात 11:59 बजे';
+    if (normalizedLang === 'gu') return 'રાત્રે 11:59 વાગ્યે';
+    return '11:59 PM IST';
+  }
+  if (key === 'discount' || key === 'offer') {
+    return '50% OFF';
+  }
+  return '';
+}
+
+function buildDefaultTemplateVars(vars: string[], lang: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const v of vars) {
+    const suggested = getSuggestedPlaceholderValue(v, lang);
+    if (suggested) out[v] = suggested;
+  }
+  return out;
+}
+
+function renderTemplateKeepingUnfilled(
+  templateStr: string,
+  values: Record<string, string>,
+): string {
+  return templateStr.replace(PLACEHOLDER_TOKEN_RE, (fullMatch, name: string) => {
+    const clean = String(values[name] ?? '').replace(/[\r\n<>]/g, '').trim();
+    return clean || fullMatch;
+  });
+}
+
 const INPUT_CLS =
   'h-10 w-full rounded-xl border border-[#E2E5F0] bg-[#FAFBFD] px-3.5 text-sm text-[#0E1117] placeholder:text-[#9DA4B8] transition-all focus:border-[#8B92F6] focus:bg-white focus:ring-2 focus:ring-[#EEF0FF]';
 
@@ -192,6 +255,12 @@ function SendComposerContent() {
   // Template selector
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
   const [templateVars, setTemplateVars] = useState<Record<string, string>>({});
+  const [inlinePlaceholderBase, setInlinePlaceholderBase] = useState<{
+    title: string;
+    body: string;
+  } | null>(null);
+  const [inlinePlaceholderVars, setInlinePlaceholderVars] = useState<Record<string, string>>({});
+  const [pinnedInlineVars, setPinnedInlineVars] = useState<string[]>([]);
 
   // Notification content
   const [notificationType, setNotificationType] = useState<NotificationType>('TEXT');
@@ -344,11 +413,15 @@ function SendComposerContent() {
           if (preselectedTemplateId) {
             const tpl = tRes.items.find((t) => t.id === preselectedTemplateId);
             if (tpl) {
+              const initialVars = buildDefaultTemplateVars(tpl.variablesSchemaJson, tpl.language);
               setSelectedTemplateId(tpl.id);
-              setTemplateVars({});
+              setTemplateVars(initialVars);
+              setInlinePlaceholderBase(null);
+              setInlinePlaceholderVars({});
+              setPinnedInlineVars([]);
               setNotificationType(inferTemplateNotificationType(tpl));
-              setTitle(tpl.title);
-              setBody(tpl.body);
+              setTitle(renderTemplateKeepingUnfilled(tpl.title, initialVars));
+              setBody(renderTemplateKeepingUnfilled(tpl.body, initialVars));
               setLanguage(tpl.language);
               setImageUrl(tpl.imageUrl || '');
               setClickUrl(tpl.clickUrl || tpl.deepLink || '');
@@ -533,12 +606,114 @@ function SendComposerContent() {
     [templates, selectedTemplateId],
   );
 
+  const unresolvedPlaceholders = useMemo(
+    () => Array.from(new Set([...extractPlaceholders(title), ...extractPlaceholders(body)])),
+    [title, body],
+  );
+
+  const visibleInlinePlaceholders = useMemo(
+    () => Array.from(new Set([...pinnedInlineVars, ...unresolvedPlaceholders])),
+    [pinnedInlineVars, unresolvedPlaceholders],
+  );
+
+  const hasSuggestedUnresolvedDefaults = useMemo(
+    () => unresolvedPlaceholders.some((v) => Boolean(getSuggestedPlaceholderValue(v, language))),
+    [unresolvedPlaceholders, language],
+  );
+
+  const scrollToUnresolvedPlaceholders = useCallback(() => {
+    const el = document.getElementById('send-unresolved-placeholders');
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const firstInput = el.querySelector('input');
+      if (firstInput instanceof HTMLInputElement) {
+        setTimeout(() => firstInput.focus(), 220);
+      }
+    }
+  }, []);
+
+  const fillSuggestedPlaceholders = useCallback(() => {
+    if (selectedTemplate) {
+      const nextVars = { ...templateVars };
+      for (const v of selectedTemplate.variablesSchemaJson) {
+        if (!nextVars[v]?.trim()) {
+          const suggested = getSuggestedPlaceholderValue(v, selectedTemplate.language);
+          if (suggested) nextVars[v] = suggested;
+        }
+      }
+      setTemplateVars(nextVars);
+      setPinnedInlineVars([]);
+      setTitle(renderTemplateKeepingUnfilled(selectedTemplate.title, nextVars));
+      setBody(renderTemplateKeepingUnfilled(selectedTemplate.body, nextVars));
+      return;
+    }
+
+    const baseTitle = inlinePlaceholderBase?.title ?? title;
+    const baseBody = inlinePlaceholderBase?.body ?? body;
+    const allVars = Array.from(
+      new Set([...extractPlaceholders(baseTitle), ...extractPlaceholders(baseBody)]),
+    );
+    const nextVars = { ...inlinePlaceholderVars };
+    for (const v of allVars) {
+      if (!nextVars[v]?.trim()) {
+        const suggested = getSuggestedPlaceholderValue(v, language);
+        if (suggested) nextVars[v] = suggested;
+      }
+    }
+    setInlinePlaceholderBase({ title: baseTitle, body: baseBody });
+    setInlinePlaceholderVars(nextVars);
+    setPinnedInlineVars([]);
+    setTitle(renderTemplateKeepingUnfilled(baseTitle, nextVars));
+    setBody(renderTemplateKeepingUnfilled(baseBody, nextVars));
+  }, [
+    selectedTemplate,
+    templateVars,
+    inlinePlaceholderBase,
+    inlinePlaceholderVars,
+    title,
+    body,
+    language,
+  ]);
+
+  const handleInlinePlaceholderChange = useCallback(
+    (varName: string, nextVal: string) => {
+      setPinnedInlineVars((prev) =>
+        Array.from(new Set([...prev, ...unresolvedPlaceholders, varName])),
+      );
+      if (selectedTemplate && selectedTemplate.variablesSchemaJson.includes(varName)) {
+        const nextVars = { ...templateVars, [varName]: nextVal };
+        setTemplateVars(nextVars);
+        setTitle(renderTemplateKeepingUnfilled(selectedTemplate.title, nextVars));
+        setBody(renderTemplateKeepingUnfilled(selectedTemplate.body, nextVars));
+        return;
+      }
+      const base = inlinePlaceholderBase ?? { title, body };
+      const nextVars = { ...inlinePlaceholderVars, [varName]: nextVal };
+      setInlinePlaceholderBase(base);
+      setInlinePlaceholderVars(nextVars);
+      setTitle(renderTemplateKeepingUnfilled(base.title, nextVars));
+      setBody(renderTemplateKeepingUnfilled(base.body, nextVars));
+    },
+    [
+      unresolvedPlaceholders,
+      selectedTemplate,
+      templateVars,
+      inlinePlaceholderBase,
+      inlinePlaceholderVars,
+      title,
+      body,
+    ],
+  );
+
   const applyTemplateValues = useCallback(
     (tpl: TemplateItem, vars: Record<string, string>, showToast = false) => {
       const inferredType = inferTemplateNotificationType(tpl);
+      setInlinePlaceholderBase(null);
+      setInlinePlaceholderVars({});
+      setPinnedInlineVars([]);
       setNotificationType(inferredType);
-      setTitle(renderTemplateString(tpl.title, vars));
-      setBody(renderTemplateString(tpl.body, vars));
+      setTitle(renderTemplateKeepingUnfilled(tpl.title, vars));
+      setBody(renderTemplateKeepingUnfilled(tpl.body, vars));
       setLanguage(tpl.language);
       setImageUrl(tpl.imageUrl || '');
       setClickUrl(tpl.clickUrl || tpl.deepLink || '');
@@ -553,11 +728,11 @@ function SendComposerContent() {
       if (showToast) {
         pushToast({
           type: 'info',
-          title: 'Template applied',
+          title: 'Template reset',
           message:
             tpl.variablesSchemaJson.length > 0
-              ? 'Fill in the placeholder fields below to customize before sending.'
-              : 'Review preview before sending.',
+              ? 'Default placeholder values restored — customize any field before sending.'
+              : 'Template copy restored.',
         });
       }
     },
@@ -566,7 +741,12 @@ function SendComposerContent() {
 
   const applyTemplate = () => {
     if (!selectedTemplate) return;
-    applyTemplateValues(selectedTemplate, templateVars, true);
+    const defaults = buildDefaultTemplateVars(
+      selectedTemplate.variablesSchemaJson,
+      selectedTemplate.language,
+    );
+    setTemplateVars(defaults);
+    applyTemplateValues(selectedTemplate, defaults, true);
   };
 
   const buildCustomDataObject = (): Record<string, string> => {
@@ -606,8 +786,9 @@ function SendComposerContent() {
       }
       if (!title.trim()) return 'Enter a notification title.';
       if (!body.trim()) return 'Enter a notification message body.';
-      if (/\{\{[^}]+\}\}/.test(title) || /\{\{[^}]+\}\}/.test(body)) {
-        return 'Replace all {{placeholder}} variables in the title or body before sending.';
+      if (unresolvedPlaceholders.length > 0) {
+        const list = unresolvedPlaceholders.map((v) => `{{${v}}}`).join(', ');
+        return `Fill in ${list} before sending (or edit directly in the title/body).`;
       }
 
       if (notificationType === 'IMAGE' || notificationType === 'IMAGE_URL') {
@@ -638,6 +819,7 @@ function SendComposerContent() {
       campaignName,
       title,
       body,
+      unresolvedPlaceholders,
       notificationType,
       imageUrlTrimmed,
       clickUrlTrimmed,
@@ -750,6 +932,9 @@ function SendComposerContent() {
   const handlePrimarySubmit = (action: 'send' | 'schedule') => {
     const errMsg = validateComposer(true);
     if (errMsg) {
+      if (unresolvedPlaceholders.length > 0) {
+        scrollToUnresolvedPlaceholders();
+      }
       pushToast({ type: 'error', title: 'Cannot continue', message: errMsg });
       return;
     }
@@ -1379,10 +1564,14 @@ function SendComposerContent() {
                 onChange={(e) => {
                   const nextId = e.target.value;
                   setSelectedTemplateId(nextId);
-                  setTemplateVars({});
                   const tpl = templates.find((t) => t.id === nextId);
                   if (tpl) {
-                    applyTemplateValues(tpl, {}, false);
+                    const initialVars = buildDefaultTemplateVars(
+                      tpl.variablesSchemaJson,
+                      tpl.language,
+                    );
+                    setTemplateVars(initialVars);
+                    applyTemplateValues(tpl, initialVars, false);
                     if (
                       tpl.gameId &&
                       selectedGameIds.length === 0 &&
@@ -1391,6 +1580,8 @@ function SendComposerContent() {
                       setAudienceMode('SINGLE_GAME');
                       setSelectedGameIds([tpl.gameId]);
                     }
+                  } else {
+                    setTemplateVars({});
                   }
                 }}
                 className={`${INPUT_CLS} flex-1`}
@@ -1410,25 +1601,71 @@ function SendComposerContent() {
             </div>
 
             {selectedTemplate && selectedTemplate.variablesSchemaJson.length > 0 && (
-              <div className="mt-3.5 grid grid-cols-1 gap-3 rounded-[18px] border border-[#ECEEF5] bg-[#FAFBFD] p-4 sm:grid-cols-2">
-                {selectedTemplate.variablesSchemaJson.map((varName) => (
-                  <div key={varName}>
-                    <label className="mb-1 block font-mono text-[11px] font-semibold text-[#5D657A]">
-                      {`{{${varName}}}`}
-                    </label>
-                    <input
-                      value={templateVars[varName] || ''}
-                      onChange={(e) => {
-                        const nextVars = { ...templateVars, [varName]: e.target.value };
-                        setTemplateVars(nextVars);
-                        setTitle(renderTemplateString(selectedTemplate.title, nextVars));
-                        setBody(renderTemplateString(selectedTemplate.body, nextVars));
-                      }}
-                      placeholder={`Enter value for ${varName}`}
-                      className={INPUT_SM_CLS}
-                    />
+              <div className="mt-3.5 space-y-3 rounded-[18px] border border-[#ECEEF5] bg-[#FAFBFD] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-semibold text-[#0E1117]">
+                      Template Placeholders
+                    </p>
+                    <p className="text-[11px] text-[#5D657A]">
+                      Pre-filled with ready-to-send broadcast values — edit any field to customize your message live.
+                    </p>
                   </div>
-                ))}
+                  {selectedTemplate.variablesSchemaJson.some(
+                    (v) =>
+                      !templateVars[v]?.trim() &&
+                      Boolean(getSuggestedPlaceholderValue(v, selectedTemplate.language)),
+                  ) && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={fillSuggestedPlaceholders}
+                    >
+                      Fill Defaults
+                    </Button>
+                  )}
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {selectedTemplate.variablesSchemaJson.map((varName) => {
+                    const isEmpty = !(templateVars[varName] || '').trim();
+                    const suggested = getSuggestedPlaceholderValue(
+                      varName,
+                      selectedTemplate.language,
+                    );
+                    return (
+                      <div key={varName}>
+                        <div className="mb-1 flex items-center justify-between gap-2">
+                          <label className="text-[11px] font-semibold text-[#0E1117]">
+                            {humanPlaceholderLabel(varName)}
+                          </label>
+                          <span className="font-mono text-[10.5px] text-[#8E95A9]">
+                            {`{{${varName}}}`}
+                          </span>
+                        </div>
+                        <input
+                          value={templateVars[varName] || ''}
+                          onChange={(e) => {
+                            const nextVars = { ...templateVars, [varName]: e.target.value };
+                            setTemplateVars(nextVars);
+                            setTitle(renderTemplateKeepingUnfilled(selectedTemplate.title, nextVars));
+                            setBody(renderTemplateKeepingUnfilled(selectedTemplate.body, nextVars));
+                          }}
+                          placeholder={
+                            suggested
+                              ? `e.g. ${suggested}`
+                              : `Enter value for ${humanPlaceholderLabel(varName)}`
+                          }
+                          className={`${INPUT_SM_CLS} ${
+                            isEmpty
+                              ? 'border-[#F59E0B] bg-[#FFFDF7] focus:border-[#D97706] focus:ring-[#FEF3C7]'
+                              : ''
+                          }`}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </Card>
@@ -1721,6 +1958,103 @@ function SendComposerContent() {
                 />
               </div>
 
+              {visibleInlinePlaceholders.length > 0 && (
+                <div
+                  id="send-unresolved-placeholders"
+                  className={`space-y-3 rounded-[18px] border p-4 ${
+                    unresolvedPlaceholders.length > 0
+                      ? 'border-[#F59E0B]/60 bg-[#FFFBEB]'
+                      : 'border-[#BBF7D0] bg-[#F0FDF4]'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="flex items-start gap-2">
+                      {unresolvedPlaceholders.length > 0 ? (
+                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#D97706]" />
+                      ) : (
+                        <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#15803D]" />
+                      )}
+                      <div>
+                        <p
+                          className={`text-xs font-bold ${
+                            unresolvedPlaceholders.length > 0
+                              ? 'text-[#92400E]'
+                              : 'text-[#166534]'
+                          }`}
+                        >
+                          {unresolvedPlaceholders.length > 0
+                            ? `Fill ${unresolvedPlaceholders.length} placeholder${
+                                unresolvedPlaceholders.length === 1 ? '' : 's'
+                              } before sending`
+                            : 'All placeholders filled — ready to send'}
+                        </p>
+                        <p
+                          className={`mt-0.5 text-[11px] ${
+                            unresolvedPlaceholders.length > 0
+                              ? 'text-[#B45309]'
+                              : 'text-[#15803D]'
+                          }`}
+                        >
+                          {unresolvedPlaceholders.length > 0 ? (
+                            <>
+                              Enter values below so players see real text instead of raw{' '}
+                              <span className="font-mono">{'{{brackets}}'}</span> on their phones.
+                            </>
+                          ) : (
+                            'You can keep refining the values below or send your notification.'
+                          )}
+                        </p>
+                      </div>
+                    </div>
+                    {unresolvedPlaceholders.length > 0 && hasSuggestedUnresolvedDefaults && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={fillSuggestedPlaceholders}
+                      >
+                        Auto-Fill Defaults
+                      </Button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    {visibleInlinePlaceholders.map((varName) => {
+                      const val =
+                        selectedTemplate && selectedTemplate.variablesSchemaJson.includes(varName)
+                          ? templateVars[varName] || ''
+                          : inlinePlaceholderVars[varName] || '';
+                      const isStillEmpty = unresolvedPlaceholders.includes(varName);
+                      const suggested = getSuggestedPlaceholderValue(varName, language);
+                      return (
+                        <div key={varName}>
+                          <label
+                            className={`mb-1 flex items-center justify-between text-[11px] font-semibold ${
+                              isStillEmpty ? 'text-[#92400E]' : 'text-[#166534]'
+                            }`}
+                          >
+                            <span>{humanPlaceholderLabel(varName)}</span>
+                            <span className="font-mono text-[10.5px] opacity-80">{`{{${varName}}}`}</span>
+                          </label>
+                          <input
+                            value={val}
+                            onChange={(e) => handleInlinePlaceholderChange(varName, e.target.value)}
+                            placeholder={
+                              suggested
+                                ? `e.g. ${suggested}`
+                                : `Enter ${humanPlaceholderLabel(varName)}`
+                            }
+                            className={`h-9 w-full rounded-xl border bg-white px-3 text-xs text-[#0E1117] placeholder:text-[#9DA4B8] focus:ring-2 ${
+                              isStillEmpty
+                                ? 'border-[#F59E0B] focus:border-[#D97706] focus:ring-[#FEF3C7]'
+                                : 'border-[#86EFAC] focus:border-[#16A34A] focus:ring-[#DCFCE7]'
+                            }`}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <div>
                 <div className="mb-1.5 flex items-center justify-between">
                   <label
@@ -1741,7 +2075,12 @@ function SendComposerContent() {
                   id="send-notification-title"
                   name="notificationTitle"
                   value={title}
-                  onChange={(e) => setTitle(e.target.value)}
+                  onChange={(e) => {
+                    setInlinePlaceholderBase(null);
+                    setInlinePlaceholderVars({});
+                    setPinnedInlineVars([]);
+                    setTitle(e.target.value);
+                  }}
                   maxLength={120}
                   placeholder="Your daily bonus coins are waiting!"
                   className={INPUT_CLS}
@@ -1769,7 +2108,12 @@ function SendComposerContent() {
                   name="notificationBody"
                   rows={3}
                   value={body}
-                  onChange={(e) => setBody(e.target.value)}
+                  onChange={(e) => {
+                    setInlinePlaceholderBase(null);
+                    setInlinePlaceholderVars({});
+                    setPinnedInlineVars([]);
+                    setBody(e.target.value);
+                  }}
                   maxLength={500}
                   placeholder="Jump back in and claim your streak reward before tonight."
                   className="w-full rounded-xl border border-[#E2E5F0] bg-[#FAFBFD] p-3.5 text-sm text-[#0E1117] placeholder:text-[#9DA4B8] transition-all focus:border-[#8B92F6] focus:bg-white focus:ring-2 focus:ring-[#EEF0FF]"
@@ -2102,6 +2446,34 @@ function SendComposerContent() {
                   ? 'Select an application to enable sending.'
                   : 'No eligible push subscribers match this selection.'}
               </p>
+            )}
+
+            {unresolvedPlaceholders.length > 0 && (
+              <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-[#F59E0B]/60 bg-[#FFFBEB] px-3 py-2 text-[11px] font-medium text-[#92400E]">
+                <span className="min-w-0 truncate">
+                  Unfilled:{' '}
+                  <strong className="font-mono">
+                    {unresolvedPlaceholders.map((v) => `{{${v}}}`).join(', ')}
+                  </strong>
+                </span>
+                {hasSuggestedUnresolvedDefaults ? (
+                  <button
+                    type="button"
+                    onClick={fillSuggestedPlaceholders}
+                    className="shrink-0 rounded-full bg-[#111318] px-2.5 py-1 text-[10.5px] font-semibold text-white hover:bg-[#272A34] cursor-pointer"
+                  >
+                    Auto-fill
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={scrollToUnresolvedPlaceholders}
+                    className="shrink-0 font-semibold text-[#B45309] underline cursor-pointer"
+                  >
+                    Fill now
+                  </button>
+                )}
+              </div>
             )}
 
             {/* Action Buttons */}
