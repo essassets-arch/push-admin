@@ -136,9 +136,11 @@ namespace ESS.MultiGameNotifications.Core
                     HandleProviderPermissionChanged(currentPerm);
                 }
 
-                // Check for any notification tap intent and flush pending offline registrations
+                // Check for any notification tap intent, flush pending registrations/telemetry, and send throttled session heartbeat
                 _provider?.PollPendingLaunchNotification();
                 _ = _registrar?.FlushPendingRegistrationAsync(_cts.Token);
+                _ = _registrar?.FlushPendingTelemetryAsync(_cts.Token);
+                _ = SendSessionHeartbeatSafeAsync(force: false);
             }
         }
 
@@ -252,9 +254,11 @@ namespace ESS.MultiGameNotifications.Core
                 settings.AllowCleartextHttpInDevBuilds,
                 settings.RequestTimeoutSeconds,
                 customTransportOverride,
-                effectiveAttestation);
+                effectiveAttestation,
+                heartbeatPath: settings.HeartbeatEndpointPath);
 
             _registrar = new ESSInstallationRegistrar(settings, _apiClient);
+            _registrar.ScopedCredentialUpdated += _ => SyncNativeTelemetryBridgeConfig();
             _foregroundHandler = new ESSForegroundNotificationHandler();
             _openHandler = new ESSNotificationOpenHandler(settings);
             _initializer = new ESSNotificationInitializer(settings, _provider, _registrar);
@@ -275,7 +279,14 @@ namespace ESS.MultiGameNotifications.Core
                     : Application.identifier);
 
             _lastObservedPermission = GetPermissionState();
-            return await _initializer.InitializeAsync(gameObject.name, runtimePkg, _cts.Token);
+            SyncNativeTelemetryBridgeConfig(runtimePkg);
+            ESSNotificationResult initResult = await _initializer.InitializeAsync(gameObject.name, runtimePkg, _cts.Token);
+            if (initResult.Success)
+            {
+                _ = SendSessionHeartbeatSafeAsync(force: true);
+                _ = _registrar.FlushPendingTelemetryAsync(_cts.Token);
+            }
+            return initResult;
         }
 
         /// <summary>
@@ -443,6 +454,7 @@ namespace ESS.MultiGameNotifications.Core
                     if (_foregroundHandler != null && _foregroundHandler.HandleForegroundMessage(payload))
                     {
                         ReportTelemetryIfEnabled(payload, "notification_received");
+                        ReportTelemetryIfEnabled(payload, "notification_displayed");
                     }
                 }
             });
@@ -466,6 +478,62 @@ namespace ESS.MultiGameNotifications.Core
             {
                 OnRegistrationFailed?.Invoke(result);
             }
+            else
+            {
+                SyncNativeTelemetryBridgeConfig();
+                _ = SendSessionHeartbeatSafeAsync(force: false);
+                _ = _registrar.FlushPendingTelemetryAsync(_cts.Token);
+            }
+        }
+
+        private async Task SendSessionHeartbeatSafeAsync(bool force)
+        {
+            if (_registrar == null || _initializer == null || _cts == null || _cts.IsCancellationRequested)
+            {
+                return;
+            }
+            try
+            {
+                await _registrar.SendSessionHeartbeatAsync(
+                    _initializer.RuntimePackageName,
+                    Application.version,
+                    GetPermissionState(),
+                    TimeZoneInfo.Local.Id,
+                    _cts.Token,
+                    force: force);
+            }
+            catch
+            {
+                // Heartbeats are non-fatal and must never affect gameplay
+            }
+        }
+
+        private void SyncNativeTelemetryBridgeConfig(string explicitPackageName = null)
+        {
+            if (settings == null || !settings.EnableTelemetryReporting || _apiClient == null || _registrar == null)
+            {
+                return;
+            }
+            if (Application.platform != RuntimePlatform.Android || Application.isEditor)
+            {
+                return;
+            }
+            try
+            {
+                using (var bridge = new AndroidJavaClass("com.ess.notifications.ESSAndroidNotificationBridge"))
+                {
+                    bridge.CallStatic(
+                        "configureNativeTelemetry",
+                        _apiClient.TelemetryAbsoluteUrl ?? string.Empty,
+                        _registrar.InstallationUuid ?? string.Empty,
+                        explicitPackageName ?? _initializer?.RuntimePackageName ?? Application.identifier,
+                        _registrar.ScopedInstallationCredential ?? string.Empty);
+                }
+            }
+            catch
+            {
+                // Safe fallback when native bridge class is absent in Editor or non-Android runtimes
+            }
         }
 
         private void ReportTelemetryIfEnabled(ESSNotificationPayload payload, string eventType)
@@ -486,11 +554,12 @@ namespace ESS.MultiGameNotifications.Core
                 installationUuid = _registrar.InstallationUuid,
                 packageName = _initializer?.RuntimePackageName ?? Application.identifier,
                 eventType = eventType,
+                notificationId = payload.DeduplicationId,
                 payloadVersion = payload.SchemaVersion ?? ESSNotificationPayload.SupportedSchemaVersion,
                 occurredAtUtc = DateTime.UtcNow.ToString("O")
             };
 
-            _ = _apiClient.ReportTelemetryEventAsync(evt, _cts.Token);
+            _ = _registrar.SendOrQueueTelemetryAsync(evt, _cts.Token);
         }
     }
 }

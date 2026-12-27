@@ -262,7 +262,9 @@ export class FirebaseMessagingService implements OnModuleInit {
             body: payload.body,
           },
           sound: 'default',
-          ...(payload.imageUrl ? { mutableContent: true } : {}),
+          // Always enable mutable-content so iOS Notification Service Extensions can record
+          // background/terminated delivery telemetry even for text-only notifications.
+          mutableContent: true,
         },
       },
       ...(payload.imageUrl ? { fcmOptions: { imageUrl: payload.imageUrl } } : {}),

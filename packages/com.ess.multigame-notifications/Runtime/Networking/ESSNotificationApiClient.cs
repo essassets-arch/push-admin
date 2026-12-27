@@ -61,7 +61,7 @@ namespace ESS.MultiGameNotifications.Networking
                 request.timeout = Math.Max(5, timeoutSeconds);
                 request.SetRequestHeader("Content-Type", "application/json; charset=utf-8");
                 request.SetRequestHeader("Accept", "application/json");
-                request.SetRequestHeader("X-ESS-SDK-Version", "1.3.0");
+                request.SetRequestHeader("X-ESS-SDK-Version", "1.4.0");
 
                 if (attestation != null &&
                     !string.IsNullOrWhiteSpace(attestation.HeaderName) &&
@@ -118,12 +118,16 @@ namespace ESS.MultiGameNotifications.Networking
         private readonly string _registerPath;
         private readonly string _revokePath;
         private readonly string _eventsPath;
+        private readonly string _heartbeatPath;
         private readonly bool _allowInsecureHttpInDev;
         private readonly int _timeoutSeconds;
         private readonly IESSNotificationHttpTransport _transport;
         private readonly IESSAttestationProvider _attestationProvider;
         private readonly Func<bool> _isDevelopmentEnvironment;
         private string _scopedInstallationCredential;
+
+        public string TelemetryAbsoluteUrl => _baseUrl + _eventsPath;
+        public string ScopedInstallationCredential => _scopedInstallationCredential;
 
         public void SetScopedInstallationCredential(string credential)
         {
@@ -139,12 +143,14 @@ namespace ESS.MultiGameNotifications.Networking
             int timeoutSeconds = 15,
             IESSNotificationHttpTransport transport = null,
             IESSAttestationProvider attestationProvider = null,
-            Func<bool> isDevelopmentEnvironment = null)
+            Func<bool> isDevelopmentEnvironment = null,
+            string heartbeatPath = "/api/v1/installations/heartbeat")
         {
             _baseUrl = (baseUrl ?? string.Empty).Trim().TrimEnd('/');
             _registerPath = NormalizeRoutePath(registerPath, "/api/v1/installations/register");
             _revokePath = NormalizeRoutePath(revokePath, "/api/v1/installations/revoke");
             _eventsPath = NormalizeRoutePath(eventsPath, "/api/v1/events/ingest");
+            _heartbeatPath = NormalizeRoutePath(heartbeatPath, "/api/v1/installations/heartbeat");
             _allowInsecureHttpInDev = allowInsecureHttpInDev;
             _timeoutSeconds = Math.Max(5, timeoutSeconds);
             _transport = transport ?? new UnityWebRequestNotificationTransport();
@@ -249,6 +255,28 @@ namespace ESS.MultiGameNotifications.Networking
             ESSAttestationProof attestation = await ResolveScopedOrAttestationAsync(evt.packageName, cancellationToken);
             string json = evt.ToJson();
             string url = _baseUrl + _eventsPath;
+
+            return await _transport.SendJsonAsync("POST", url, json, attestation, _timeoutSeconds, cancellationToken);
+        }
+
+        public async Task<ESSNotificationResult> SendHeartbeatAsync(
+            ESSInstallationHeartbeat heartbeat,
+            string packageName,
+            CancellationToken cancellationToken)
+        {
+            if (heartbeat == null || string.IsNullOrWhiteSpace(heartbeat.installationUuid))
+            {
+                return ESSNotificationResult.Fail("INVALID_HEARTBEAT", "installationUuid is required for heartbeat.");
+            }
+
+            if (!ValidateEndpointSecurity(out string urlErr))
+            {
+                return ESSNotificationResult.Fail("INSECURE_ENDPOINT", urlErr);
+            }
+
+            ESSAttestationProof attestation = await ResolveScopedOrAttestationAsync(packageName, cancellationToken);
+            string json = heartbeat.ToJson();
+            string url = _baseUrl + _heartbeatPath;
 
             return await _transport.SendJsonAsync("POST", url, json, attestation, _timeoutSeconds, cancellationToken);
         }

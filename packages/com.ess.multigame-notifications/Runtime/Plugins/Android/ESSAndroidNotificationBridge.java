@@ -62,6 +62,10 @@ public final class ESSAndroidNotificationBridge {
     private static final String KEY_PERM_REQUESTED = "perm_requested_v1";
     private static final String KEY_CACHED_ID = "cached_reg_id_v1";
     private static final String KEY_CACHED_TYPE = "cached_reg_type_v1";
+    private static final String KEY_TELEMETRY_URL = "telemetry_url_v1";
+    private static final String KEY_TELEMETRY_INSTALL_UUID = "telemetry_install_uuid_v1";
+    private static final String KEY_TELEMETRY_PKG = "telemetry_pkg_v1";
+    private static final String KEY_TELEMETRY_CRED = "telemetry_scoped_cred_v1";
     private static final String META_FID_ENABLED = "firebase_messaging_installation_id_enabled";
     private static final String META_DEFAULT_CHANNEL = "com.google.firebase.messaging.default_notification_channel_id";
     private static final String EXTRA_OPENED_FROM_TAP = "ess_opened_from_tap";
@@ -142,6 +146,104 @@ public final class ESSAndroidNotificationBridge {
         } else if (ctx != null) {
             flushCachedRegistrationFromPrefs(ctx);
         }
+    }
+
+    /**
+     * Persists HTTPS telemetry endpoint + scoped installation credential in private SharedPreferences
+     * so background/terminated Android FCM message deliveries can record `notification_received`
+     * and `notification_displayed` even when Unity is not running.
+     */
+    public static void configureNativeTelemetry(
+            String telemetryUrl,
+            String installationUuid,
+            String packageName,
+            String scopedCredential) {
+        Context ctx = getApplicationContextSafe();
+        if (ctx == null) {
+            return;
+        }
+        SharedPreferences prefs = ctx.getApplicationContext()
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        SharedPreferences.Editor ed = prefs.edit();
+        if (telemetryUrl != null && !telemetryUrl.trim().isEmpty()) {
+            ed.putString(KEY_TELEMETRY_URL, telemetryUrl.trim());
+        }
+        if (installationUuid != null && !installationUuid.trim().isEmpty()) {
+            ed.putString(KEY_TELEMETRY_INSTALL_UUID, installationUuid.trim());
+        }
+        if (packageName != null && !packageName.trim().isEmpty()) {
+            ed.putString(KEY_TELEMETRY_PKG, packageName.trim());
+        }
+        if (scopedCredential != null && !scopedCredential.trim().isEmpty()) {
+            ed.putString(KEY_TELEMETRY_CRED, scopedCredential.trim());
+        }
+        ed.apply();
+    }
+
+    /**
+     * Fire-and-forget native Android HTTPS telemetry reporter for background/terminated FCM handling.
+     * Strictly uses HTTPS, bounded 5s timeout, off main thread, and never logs credentials or raw tokens.
+     */
+    static void reportNativeTelemetryAsync(
+            final Context ctx,
+            final String campaignId,
+            final String notificationId,
+            final String eventType) {
+        if (ctx == null || campaignId == null || campaignId.trim().isEmpty()
+                || eventType == null || eventType.trim().isEmpty()) {
+            return;
+        }
+        final Context appCtx = ctx.getApplicationContext();
+        SharedPreferences prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        final String urlStr = prefs.getString(KEY_TELEMETRY_URL, "");
+        final String installUuid = prefs.getString(KEY_TELEMETRY_INSTALL_UUID, "");
+        final String pkg = prefs.getString(KEY_TELEMETRY_PKG, appCtx.getPackageName());
+        final String cred = prefs.getString(KEY_TELEMETRY_CRED, "");
+
+        if (urlStr == null || !isSafePublicHttpsUrl(urlStr)
+                || installUuid == null || installUuid.trim().isEmpty()
+                || cred == null || cred.trim().isEmpty()) {
+            return;
+        }
+
+        IMAGE_EXECUTOR.execute(new Runnable() {
+            @Override
+            public void run() {
+                HttpURLConnection conn = null;
+                try {
+                    JSONObject body = new JSONObject();
+                    body.put("campaignId", campaignId.trim());
+                    body.put("installationUuid", installUuid.trim());
+                    body.put("packageName", pkg != null ? pkg.trim() : appCtx.getPackageName());
+                    body.put("eventType", eventType.trim());
+                    body.put("payloadVersion", "1");
+                    if (notificationId != null && !notificationId.trim().isEmpty()) {
+                        body.put("notificationId", notificationId.trim());
+                    }
+
+                    byte[] bytes = body.toString().getBytes("UTF-8");
+                    URL url = new URL(urlStr);
+                    conn = (HttpURLConnection) url.openConnection();
+                    conn.setConnectTimeout(IMAGE_CONNECT_TIMEOUT_MS);
+                    conn.setReadTimeout(IMAGE_READ_TIMEOUT_MS);
+                    conn.setRequestMethod("POST");
+                    conn.setDoOutput(true);
+                    conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                    conn.setRequestProperty("Accept", "application/json");
+                    conn.setRequestProperty("Authorization", "Bearer " + cred.trim());
+                    conn.setRequestProperty("X-ESS-SDK-Version", "1.4.0");
+                    conn.getOutputStream().write(bytes);
+                    conn.getOutputStream().flush();
+                    conn.getResponseCode();
+                } catch (Throwable ignored) {
+                    // Best-effort native telemetry must never interrupt background notification delivery
+                } finally {
+                    if (conn != null) {
+                        conn.disconnect();
+                    }
+                }
+            }
+        });
     }
 
     /**
@@ -672,17 +774,19 @@ public final class ESSAndroidNotificationBridge {
         final String safeTitle = title != null ? title : "";
         final String safeBody = body != null ? body : "";
         final String imageUrl = firstNonEmpty(data, "imageUrl", "image_url", "gcm.notification.image");
+        final String campaignId = firstNonEmpty(data, "campaignId", "campaign_id");
+        final String remoteMsgId = firstNonEmpty(data, "deduplicationId", "dedupe_id", "google.message_id");
 
         if (imageUrl != null && isSafePublicHttpsUrl(imageUrl)) {
             IMAGE_EXECUTOR.execute(new Runnable() {
                 @Override
                 public void run() {
                     Bitmap bitmap = downloadSafeNotificationBitmap(imageUrl);
-                    postSystemNotification(appCtx, channelId, iconResId, notificationId, safeTitle, safeBody, contentIntent, bitmap);
+                    postSystemNotification(appCtx, channelId, iconResId, notificationId, safeTitle, safeBody, contentIntent, bitmap, campaignId, remoteMsgId);
                 }
             });
         } else {
-            postSystemNotification(appCtx, channelId, iconResId, notificationId, safeTitle, safeBody, contentIntent, null);
+            postSystemNotification(appCtx, channelId, iconResId, notificationId, safeTitle, safeBody, contentIntent, null, campaignId, remoteMsgId);
         }
     }
 
@@ -694,7 +798,9 @@ public final class ESSAndroidNotificationBridge {
             String title,
             String body,
             PendingIntent contentIntent,
-            Bitmap bigPicture) {
+            Bitmap bigPicture,
+            String campaignId,
+            String remoteMsgId) {
         try {
             Notification.Builder builder = (Build.VERSION.SDK_INT >= 26)
                     ? new Notification.Builder(ctx, channelId)
@@ -723,6 +829,9 @@ public final class ESSAndroidNotificationBridge {
             NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) {
                 nm.notify(notificationId, builder.build());
+                if (campaignId != null && !campaignId.trim().isEmpty()) {
+                    reportNativeTelemetryAsync(ctx, campaignId, remoteMsgId, "notification_displayed");
+                }
             }
         } catch (Throwable t) {
             logWarn("Failed to post system notification: " + t.getMessage());

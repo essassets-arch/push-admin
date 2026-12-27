@@ -1,7 +1,67 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { AppPlatform, CampaignTargetMode, Prisma } from '@prisma/client';
+import {
+  AppPlatform,
+  CampaignTargetMode,
+  InstallationStatus,
+  PermissionStatus,
+  Prisma,
+  TokenStatus,
+} from '@prisma/client';
 import { isValidGameTopicForSlug } from '@ess-push/shared';
 import { PrismaService } from '../../common/prisma/prisma.service';
+
+export interface EligibilityExclusionBreakdown {
+  /** Permission GRANTED/PROVISIONAL, ACTIVE status, but push token is UNREGISTERED */
+  grantedButUnregisteredToken: number;
+  /** Permission GRANTED/PROVISIONAL, ACTIVE status, but push token is INVALID or STALE */
+  grantedButInvalidOrStaleToken: number;
+  /** Permission DENIED with a VALID token (OS blocked alerts) */
+  permissionDeniedValidToken: number;
+  /** Permission DENIED and token is also UNREGISTERED/INVALID/STALE or status inactive */
+  permissionDeniedInactiveToken: number;
+  /** Non-denied device whose installation status is DISABLED or REVOKED */
+  deviceDisabledOrRevoked: number;
+  /** Active + valid + non-denied device whose parent game has targeting paused or is archived */
+  gameTargetingPaused: number;
+  /** Any remaining ineligible bucket (e.g., permission UNKNOWN/NOT_DETERMINED with inactive token or unlinked app) */
+  otherIneligible: number;
+  /** Convenience sum of all GRANTED/PROVISIONAL devices that cannot currently receive push */
+  grantedButIneligibleTotal: number;
+}
+
+export interface GameEligibilitySnapshot {
+  totalRegistered: number;
+  androidRegistered: number;
+  iosRegistered: number;
+  eligibleDevices: number;
+  androidEligible: number;
+  iosEligible: number;
+  ineligibleDevices: number;
+  permissions: {
+    granted: number;
+    provisional: number;
+    denied: number;
+    notDetermined: number;
+    unknown: number;
+  };
+  tokens: {
+    valid: number;
+    stale: number;
+    invalid: number;
+    unregistered: number;
+  };
+  statuses: {
+    active: number;
+    disabled: number;
+    revoked: number;
+  };
+  exclusionBreakdown: EligibilityExclusionBreakdown;
+}
+
+export interface AudienceEligibilityResult {
+  global: GameEligibilitySnapshot;
+  byGame: Map<string, GameEligibilitySnapshot>;
+}
 
 export interface SegmentFilterInput {
   platform?: 'ANDROID' | 'IOS';
@@ -59,6 +119,194 @@ export interface TargetEstimationResult {
 @Injectable()
 export class TargetingService {
   constructor(private readonly prisma: PrismaService) { }
+
+  private emptyEligibilitySnapshot(): GameEligibilitySnapshot {
+    return {
+      totalRegistered: 0,
+      androidRegistered: 0,
+      iosRegistered: 0,
+      eligibleDevices: 0,
+      androidEligible: 0,
+      iosEligible: 0,
+      ineligibleDevices: 0,
+      permissions: {
+        granted: 0,
+        provisional: 0,
+        denied: 0,
+        notDetermined: 0,
+        unknown: 0,
+      },
+      tokens: {
+        valid: 0,
+        stale: 0,
+        invalid: 0,
+        unregistered: 0,
+      },
+      statuses: {
+        active: 0,
+        disabled: 0,
+        revoked: 0,
+      },
+      exclusionBreakdown: {
+        grantedButUnregisteredToken: 0,
+        grantedButInvalidOrStaleToken: 0,
+        permissionDeniedValidToken: 0,
+        permissionDeniedInactiveToken: 0,
+        deviceDisabledOrRevoked: 0,
+        gameTargetingPaused: 0,
+        otherIneligible: 0,
+        grantedButIneligibleTotal: 0,
+      },
+    };
+  }
+
+  /**
+   * SINGLE CENTRALIZED SOURCE OF TRUTH for device permissions, token health, eligibility,
+   * and mutually-exclusive exclusion reasons — shared across /analytics, /send, /devices, and /history.
+   * Guarantees ZERO double-counting: eligibleDevices + ineligibleDevices === totalRegistered,
+   * and sum(exclusionBreakdown mutually-exclusive buckets) === ineligibleDevices.
+   */
+  async getAudienceEligibilityBreakdown(params: {
+    gameIds?: string[];
+    platform?: AppPlatform;
+    appVersion?: string;
+    createdRange?: { from: Date; to: Date } | null;
+  } = {}): Promise<AudienceEligibilityResult> {
+    const gameWhere: Prisma.GameWhereInput = {
+      deletedAt: null,
+      ...(params.gameIds && params.gameIds.length > 0 ? { id: { in: params.gameIds } } : {}),
+    };
+    const instWhere: Prisma.DeviceInstallationWhereInput = {
+      deletedAt: null,
+      ...(params.gameIds && params.gameIds.length > 0 ? { gameId: { in: params.gameIds } } : {}),
+      ...(params.platform ? { platform: params.platform } : {}),
+      ...(params.appVersion ? { appVersion: params.appVersion } : {}),
+      ...(params.createdRange
+        ? { createdAt: { gte: params.createdRange.from, lte: params.createdRange.to } }
+        : {}),
+    };
+
+    const [games, matrix] = await Promise.all([
+      this.prisma.game.findMany({
+        where: gameWhere,
+        select: {
+          id: true,
+          status: true,
+          targetingEnabled: true,
+          firebaseLinks: {
+            where: { isPrimary: true },
+            select: {
+              firebaseAndroidAppId: true,
+              firebaseAndroidApp: { select: { active: true } },
+            },
+          },
+        },
+      }),
+      this.prisma.deviceInstallation.groupBy({
+        by: ['gameId', 'firebaseAndroidAppId', 'platform', 'status', 'tokenStatus', 'permissionStatus'],
+        where: instWhere,
+        _count: { _all: true },
+      }),
+    ]);
+
+    const gameMeta = new Map<string, { targetable: boolean; activeAppIds: Set<string> }>();
+    for (const g of games) {
+      const activeAppIds = new Set(
+        g.firebaseLinks.filter((l) => l.firebaseAndroidApp.active).map((l) => l.firebaseAndroidAppId),
+      );
+      gameMeta.set(g.id, {
+        targetable: g.targetingEnabled && g.status !== 'ARCHIVED',
+        activeAppIds,
+      });
+    }
+
+    const global = this.emptyEligibilitySnapshot();
+    const byGame = new Map<string, GameEligibilitySnapshot>();
+
+    const applyRow = (
+      bucket: GameEligibilitySnapshot,
+      row: (typeof matrix)[number],
+      meta: { targetable: boolean; activeAppIds: Set<string> } | undefined,
+    ) => {
+      const c = row._count._all;
+      bucket.totalRegistered += c;
+      if (row.platform === AppPlatform.ANDROID) bucket.androidRegistered += c;
+      else bucket.iosRegistered += c;
+
+      if (row.permissionStatus === PermissionStatus.GRANTED) bucket.permissions.granted += c;
+      else if (row.permissionStatus === PermissionStatus.PROVISIONAL) bucket.permissions.provisional += c;
+      else if (row.permissionStatus === PermissionStatus.DENIED) bucket.permissions.denied += c;
+      else if (row.permissionStatus === PermissionStatus.NOT_DETERMINED) bucket.permissions.notDetermined += c;
+      else bucket.permissions.unknown += c;
+
+      if (row.tokenStatus === TokenStatus.VALID) bucket.tokens.valid += c;
+      else if (row.tokenStatus === TokenStatus.STALE) bucket.tokens.stale += c;
+      else if (row.tokenStatus === TokenStatus.INVALID) bucket.tokens.invalid += c;
+      else bucket.tokens.unregistered += c;
+
+      if (row.status === InstallationStatus.ACTIVE) bucket.statuses.active += c;
+      else if (row.status === InstallationStatus.DISABLED) bucket.statuses.disabled += c;
+      else bucket.statuses.revoked += c;
+
+      const gameTargetable = meta?.targetable ?? false;
+      const appLinked = meta?.activeAppIds.has(row.firebaseAndroidAppId) ?? false;
+      const isGranted =
+        row.permissionStatus === PermissionStatus.GRANTED ||
+        row.permissionStatus === PermissionStatus.PROVISIONAL;
+      const isDenied = row.permissionStatus === PermissionStatus.DENIED;
+
+      const isEligible =
+        gameTargetable &&
+        appLinked &&
+        row.status === InstallationStatus.ACTIVE &&
+        row.tokenStatus === TokenStatus.VALID &&
+        !isDenied;
+
+      if (isEligible) {
+        bucket.eligibleDevices += c;
+        if (row.platform === AppPlatform.ANDROID) bucket.androidEligible += c;
+        else bucket.iosEligible += c;
+        return;
+      }
+
+      // Mutually exclusive exclusion assignment (priority order guarantees ZERO double-counting!)
+      bucket.ineligibleDevices += c;
+      if (isGranted) {
+        bucket.exclusionBreakdown.grantedButIneligibleTotal += c;
+      }
+
+      if (isDenied) {
+        if (row.status === InstallationStatus.ACTIVE && row.tokenStatus === TokenStatus.VALID) {
+          bucket.exclusionBreakdown.permissionDeniedValidToken += c;
+        } else {
+          bucket.exclusionBreakdown.permissionDeniedInactiveToken += c;
+        }
+      } else if (row.status !== InstallationStatus.ACTIVE) {
+        bucket.exclusionBreakdown.deviceDisabledOrRevoked += c;
+      } else if (isGranted && row.tokenStatus === TokenStatus.UNREGISTERED) {
+        bucket.exclusionBreakdown.grantedButUnregisteredToken += c;
+      } else if (
+        isGranted &&
+        (row.tokenStatus === TokenStatus.INVALID || row.tokenStatus === TokenStatus.STALE)
+      ) {
+        bucket.exclusionBreakdown.grantedButInvalidOrStaleToken += c;
+      } else if (row.tokenStatus === TokenStatus.VALID && !gameTargetable) {
+        bucket.exclusionBreakdown.gameTargetingPaused += c;
+      } else {
+        bucket.exclusionBreakdown.otherIneligible += c;
+      }
+    };
+
+    for (const row of matrix) {
+      const meta = gameMeta.get(row.gameId);
+      const gBucket = byGame.get(row.gameId) ?? this.emptyEligibilitySnapshot();
+      applyRow(gBucket, row, meta);
+      byGame.set(row.gameId, gBucket);
+      applyRow(global, row, meta);
+    }
+
+    return { global, byGame };
+  }
 
   private buildInstallationWhere(
     gameId: string,
@@ -367,39 +615,18 @@ export class TargetingService {
     const androidSubscribers = resolved.reduce((acc, item) => acc + item.androidEligible, 0);
     const iosSubscribers = resolved.reduce((acc, item) => acc + item.iosEligible, 0);
 
-    // Real database inventory across selected apps for honest Registered / Eligible / Invalid / Excluded breakdown
+    // Reconciled audience inventory using the single centralized eligibility service
     const selectedGameIds = gameAppIdScope.map((s) => s.gameId);
-    const allowedAppIdsByGame = new Map(gameAppIdScope.map((s) => [s.gameId, new Set(s.appIds)]));
-    const statusMatrix = await this.prisma.deviceInstallation.groupBy({
-      by: ['gameId', 'firebaseAndroidAppId', 'status', 'tokenStatus', 'permissionStatus'],
-      where: {
-        gameId: { in: selectedGameIds },
-        deletedAt: null,
-      },
-      _count: { _all: true },
+    const eligibilityReport = await this.getAudienceEligibilityBreakdown({
+      gameIds: selectedGameIds,
     });
 
-    let totalRegisteredDevices = 0;
-    let eligibleSubscribers = 0;
-    let invalidSubscriptions = 0;
-
-    for (const row of statusMatrix) {
-      const c = row._count._all;
-      totalRegisteredDevices += c;
-      if (row.tokenStatus !== 'VALID') {
-        invalidSubscriptions += c;
-      }
-      const linkedSet = allowedAppIdsByGame.get(row.gameId);
-      if (
-        linkedSet?.has(row.firebaseAndroidAppId) &&
-        row.status === 'ACTIVE' &&
-        row.tokenStatus === 'VALID' &&
-        row.permissionStatus !== 'DENIED'
-      ) {
-        eligibleSubscribers += c;
-      }
-    }
-
+    const totalRegisteredDevices = eligibilityReport.global.totalRegistered;
+    const eligibleSubscribers = totalEstimatedInstallations;
+    const invalidSubscriptions =
+      eligibilityReport.global.tokens.unregistered +
+      eligibilityReport.global.tokens.invalid +
+      eligibilityReport.global.tokens.stale;
     const excludedSubscribers = Math.max(
       0,
       totalRegisteredDevices - totalEstimatedInstallations - invalidSubscriptions,

@@ -70,6 +70,13 @@ namespace ESS.MultiGameNotifications.Core
         [Tooltip("Telemetry event ingestion route path.")]
         public string TelemetryEndpointPath = "/api/v1/events/ingest";
 
+        [Tooltip("Session activity heartbeat route path (tracks verified active players independently of notification permission).")]
+        public string HeartbeatEndpointPath = "/api/v1/installations/heartbeat";
+
+        [Tooltip("Minimum minutes between background/resume session heartbeats.")]
+        [Range(1, 120)]
+        public int SessionHeartbeatIntervalMinutes = 15;
+
         [Tooltip("Permits cleartext HTTP strictly inside Unity Editor or Development builds. Ignored in Release builds.")]
         public bool AllowCleartextHttpInDevBuilds = false;
 

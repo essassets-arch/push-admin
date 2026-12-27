@@ -643,6 +643,30 @@ export class DeliveryService implements OnModuleInit, OnModuleDestroy {
               }
             }
 
+            // Record pre-flight skipped recipients explicitly as CANCELLED (PREFLIGHT_PRUNED_UNREGISTERED)
+            // so every targeted recipient in the campaign snapshot reconciles 100% cleanly.
+            if (prunedIds.size > 0) {
+              const skippedRowsInput = batch
+                .filter((inst) => resolvedByInstId.has(inst.id) && prunedIds.has(inst.id))
+                .map((inst) => ({
+                  deliveryKey: `${campaign.id}:${inst.id}:0`,
+                  campaignId: campaign.id,
+                  gameId: target.gameId,
+                  installationId: inst.id,
+                  deliveryChannel: resolvedByInstId.get(inst.id)!.channel,
+                  status: DeliveryStatus.CANCELLED,
+                  errorCode: 'PREFLIGHT_PRUNED_UNREGISTERED',
+                  errorMessage: 'Skipped before send: silent pre-flight validation confirmed unregistered/invalid token.',
+                  attemptCount: 0,
+                }));
+              if (skippedRowsInput.length > 0) {
+                await this.prisma.notificationDelivery.createMany({
+                  data: skippedRowsInput,
+                  skipDuplicates: true,
+                });
+              }
+            }
+
             const deliveryRowsInput = batch
               .filter((inst) => resolvedByInstId.has(inst.id) && !prunedIds.has(inst.id))
               .map((inst) => ({

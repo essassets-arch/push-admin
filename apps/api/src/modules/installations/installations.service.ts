@@ -24,6 +24,7 @@ import { PrismaService } from '../../common/prisma/prisma.service';
 import { RealtimeAnalyticsService } from '../../common/realtime/realtime-analytics.service';
 import { getAppEnv } from '../../config/env';
 import { AuditService } from '../audit/audit.service';
+import { TargetingService } from '../targeting/targeting.service';
 import {
   HeartbeatInstallationDto,
   RefreshTokenDto,
@@ -43,6 +44,7 @@ export class InstallationsService {
     private readonly cryptoService: CryptoService,
     private readonly auditService: AuditService,
     private readonly realtimeAnalytics: RealtimeAnalyticsService,
+    private readonly targetingService: TargetingService,
   ) {}
 
   private assertInstallationScope(game: AuthenticatedGameContext, installationUuid: string): void {
@@ -614,6 +616,7 @@ export class InstallationsService {
     status?: InstallationStatus;
     tokenStatus?: TokenStatus;
     permissionStatus?: PermissionStatus;
+    eligibility?: string;
     identifierType?: RegistrationIdentifierType;
     attestationStatus?: AttestationStatus;
     onlyStale?: boolean;
@@ -630,6 +633,7 @@ export class InstallationsService {
       to: params.to,
     });
     const where: Prisma.DeviceInstallationWhereInput = { deletedAt: null };
+    const andClauses: Prisma.DeviceInstallationWhereInput[] = [];
 
     if (range) {
       where.createdAt = { gte: range.from, lte: range.to };
@@ -642,20 +646,85 @@ export class InstallationsService {
     if (params.permissionStatus) where.permissionStatus = params.permissionStatus;
     if (params.identifierType) where.identifierType = params.identifierType;
     if (params.attestationStatus) where.attestationStatus = params.attestationStatus;
+
+    // Exact centralized eligibility filter matching TargetingService / Analytics / Send
+    const eligFilter = (params.eligibility || '').trim().toUpperCase();
+    if (
+      eligFilter === 'ELIGIBLE' ||
+      eligFilter === 'INELIGIBLE' ||
+      eligFilter === 'GRANTED_INELIGIBLE'
+    ) {
+      const targetableGames = await this.prisma.game.findMany({
+        where: {
+          deletedAt: null,
+          targetingEnabled: true,
+          status: { not: 'ARCHIVED' },
+          ...(params.gameId ? { id: params.gameId } : {}),
+        },
+        select: {
+          id: true,
+          firebaseLinks: {
+            where: { isPrimary: true },
+            select: {
+              firebaseAndroidAppId: true,
+              firebaseAndroidApp: { select: { active: true } },
+            },
+          },
+        },
+      });
+      const eligibleGameClauses: Prisma.DeviceInstallationWhereInput[] = targetableGames
+        .map((g) => {
+          const activeAppIds = g.firebaseLinks
+            .filter((l) => l.firebaseAndroidApp.active)
+            .map((l) => l.firebaseAndroidAppId);
+          if (activeAppIds.length === 0) return null;
+          return {
+            gameId: g.id,
+            firebaseAndroidAppId: { in: activeAppIds },
+            status: InstallationStatus.ACTIVE,
+            tokenStatus: TokenStatus.VALID,
+            permissionStatus: { not: PermissionStatus.DENIED },
+          } as Prisma.DeviceInstallationWhereInput;
+        })
+        .filter((v): v is Prisma.DeviceInstallationWhereInput => v !== null);
+
+      const eligiblePredicate: Prisma.DeviceInstallationWhereInput =
+        eligibleGameClauses.length > 0 ? { OR: eligibleGameClauses } : { id: { in: [] } };
+
+      if (eligFilter === 'ELIGIBLE') {
+        andClauses.push(eligiblePredicate);
+      } else if (eligFilter === 'INELIGIBLE') {
+        andClauses.push({ NOT: eligiblePredicate });
+      } else if (eligFilter === 'GRANTED_INELIGIBLE') {
+        andClauses.push({
+          permissionStatus: { in: [PermissionStatus.GRANTED, PermissionStatus.PROVISIONAL] },
+        });
+        andClauses.push({ NOT: eligiblePredicate });
+      }
+    }
+
     if (params.search) {
-      where.OR = [
-        { installationUuid: { contains: params.search, mode: 'insensitive' } },
-        { appVersion: { contains: params.search, mode: 'insensitive' } },
-        { deviceModel: { contains: params.search, mode: 'insensitive' } },
-      ];
+      andClauses.push({
+        OR: [
+          { installationUuid: { contains: params.search, mode: 'insensitive' } },
+          { appVersion: { contains: params.search, mode: 'insensitive' } },
+          { deviceModel: { contains: params.search, mode: 'insensitive' } },
+        ],
+      });
     }
 
     if (params.onlyStale) {
       const cutoff = new Date(Date.now() - STALE_TOKEN_DAYS * 86400_000);
-      where.OR = [
-        { tokenStatus: { in: ['STALE', 'INVALID', 'UNREGISTERED'] } },
-        { lastTokenUpdatedAt: { lt: cutoff } },
-      ];
+      andClauses.push({
+        OR: [
+          { tokenStatus: { in: ['STALE', 'INVALID', 'UNREGISTERED'] } },
+          { lastTokenUpdatedAt: { lt: cutoff } },
+        ],
+      });
+    }
+
+    if (andClauses.length > 0) {
+      where.AND = andClauses;
     }
 
     if (params.onlyDuplicates) {
@@ -734,58 +803,51 @@ export class InstallationsService {
     if (params.appVersion) where.appVersion = params.appVersion;
 
     const activeCutoff = range ? range.from : new Date(Date.now() - 30 * 86_400_000);
+    const activeEnd = range ? range.to : new Date();
+    const gameSql = params.gameId ? Prisma.sql`AND i.game_id = ${params.gameId}::uuid` : Prisma.empty;
+    const platSql = params.platform
+      ? Prisma.sql`AND i.platform = ${params.platform}::"AppPlatform"`
+      : Prisma.empty;
+    const verSql = params.appVersion ? Prisma.sql`AND i.app_version = ${params.appVersion}` : Prisma.empty;
+    const createdSql = range
+      ? Prisma.sql`AND i.created_at >= ${range.from} AND i.created_at <= ${range.to}`
+      : Prisma.empty;
 
-    const [games, matrix, active30dCount] = await Promise.all([
-      this.prisma.game.findMany({
-        where: { deletedAt: null, ...(params.gameId ? { id: params.gameId } : {}) },
-        select: { id: true, targetingEnabled: true },
+    const [eligibilityReport, attestationMatrix, verifiedActiveRows] = await Promise.all([
+      this.targetingService.getAudienceEligibilityBreakdown({
+        gameIds: params.gameId ? [params.gameId] : undefined,
+        platform: params.platform,
+        appVersion: params.appVersion,
+        createdRange: range ? { from: range.from, to: range.to } : null,
       }),
       this.prisma.deviceInstallation.groupBy({
-        by: ['gameId', 'platform', 'status', 'tokenStatus', 'permissionStatus', 'attestationStatus'],
+        by: ['attestationStatus'],
         where,
         _count: { _all: true },
       }),
-      this.prisma.deviceInstallation.count({
-        where: {
-          ...where,
-          status: InstallationStatus.ACTIVE,
-          lastActivityAt: { gte: activeCutoff },
-        },
-      }),
+      // Verified repeat-session / heartbeat activity across ALL installations (never treating initial registration as active gameplay!)
+      this.prisma.$queryRaw<Array<{ cnt: bigint }>>(Prisma.sql`
+        SELECT COUNT(*) AS cnt
+        FROM device_installations i
+        WHERE i.deleted_at IS NULL
+          AND (
+            (i.last_heartbeat_at >= ${activeCutoff} AND i.last_heartbeat_at <= ${activeEnd})
+            OR (
+              i.last_activity_at >= ${activeCutoff}
+              AND i.last_activity_at <= ${activeEnd}
+              AND i.last_activity_at > i.created_at + interval '1 minute'
+            )
+          )
+          ${gameSql}
+          ${platSql}
+          ${verSql}
+          ${createdSql}
+      `),
     ]);
 
-    const targetableMap = new Map(games.map((g) => [g.id, g.targetingEnabled]));
-    let totalRegistered = 0;
-    let eligibleDevices = 0;
-    let androidCount = 0;
-    let iosCount = 0;
-
-    const permissions = { granted: 0, provisional: 0, denied: 0, notDetermined: 0, unknown: 0 };
-    const tokens = { valid: 0, stale: 0, invalid: 0, unregistered: 0 };
-    const statuses = { active: 0, disabled: 0, revoked: 0 };
     const attestations = { verified: 0, signedKey: 0, devTest: 0, unverified: 0, failed: 0 };
-
-    for (const row of matrix) {
+    for (const row of attestationMatrix) {
       const c = row._count._all;
-      totalRegistered += c;
-      if (row.platform === AppPlatform.ANDROID) androidCount += c;
-      else iosCount += c;
-
-      if (row.permissionStatus === PermissionStatus.GRANTED) permissions.granted += c;
-      else if (row.permissionStatus === PermissionStatus.PROVISIONAL) permissions.provisional += c;
-      else if (row.permissionStatus === PermissionStatus.DENIED) permissions.denied += c;
-      else if (row.permissionStatus === PermissionStatus.NOT_DETERMINED) permissions.notDetermined += c;
-      else permissions.unknown += c;
-
-      if (row.tokenStatus === TokenStatus.VALID) tokens.valid += c;
-      else if (row.tokenStatus === TokenStatus.STALE) tokens.stale += c;
-      else if (row.tokenStatus === TokenStatus.INVALID) tokens.invalid += c;
-      else tokens.unregistered += c;
-
-      if (row.status === InstallationStatus.ACTIVE) statuses.active += c;
-      else if (row.status === InstallationStatus.DISABLED) statuses.disabled += c;
-      else statuses.revoked += c;
-
       if (
         row.attestationStatus === AttestationStatus.APP_CHECK_VERIFIED ||
         row.attestationStatus === AttestationStatus.PLAY_INTEGRITY_VERIFIED
@@ -800,26 +862,21 @@ export class InstallationsService {
       } else {
         attestations.unverified += c;
       }
-
-      if (
-        (targetableMap.get(row.gameId) ?? false) &&
-        row.status === InstallationStatus.ACTIVE &&
-        row.tokenStatus === TokenStatus.VALID &&
-        row.permissionStatus !== PermissionStatus.DENIED
-      ) {
-        eligibleDevices += c;
-      }
     }
 
+    const snap = eligibilityReport.global;
+
     return {
-      totalRegistered,
-      activeDevices: active30dCount,
-      eligibleDevices,
-      androidCount,
-      iosCount,
-      permissions,
-      tokens,
-      statuses,
+      totalRegistered: snap.totalRegistered,
+      activeDevices: Number(verifiedActiveRows[0]?.cnt ?? 0),
+      eligibleDevices: snap.eligibleDevices,
+      ineligibleDevices: snap.ineligibleDevices,
+      androidCount: snap.androidRegistered,
+      iosCount: snap.iosRegistered,
+      permissions: snap.permissions,
+      tokens: snap.tokens,
+      statuses: snap.statuses,
+      exclusionBreakdown: snap.exclusionBreakdown,
       attestations,
     };
   }

@@ -147,12 +147,13 @@ namespace ESS.MultiGameNotifications.Models
         public string installationUuid;
         public string packageName;
         public string eventType;
+        public string notificationId;
         public string payloadVersion;
         public string occurredAtUtc;
 
         public string ToJson()
         {
-            var dict = new Dictionary<string, object>(6)
+            var dict = new Dictionary<string, object>(7)
             {
                 ["campaignId"] = campaignId ?? string.Empty,
                 ["installationUuid"] = installationUuid ?? string.Empty,
@@ -160,6 +161,53 @@ namespace ESS.MultiGameNotifications.Models
                 ["eventType"] = eventType ?? string.Empty,
                 ["payloadVersion"] = payloadVersion ?? "1",
                 ["occurredAtUtc"] = occurredAtUtc ?? string.Empty
+            };
+            if (!string.IsNullOrWhiteSpace(notificationId))
+            {
+                dict["notificationId"] = notificationId.Trim();
+            }
+            return ESSJsonCodec.SerializeObject(dict);
+        }
+
+        public static ESSNotificationTelemetryEvent FromJson(string json)
+        {
+            Dictionary<string, object> obj = ESSJsonCodec.ParseObject(json, out _);
+            if (obj == null) return null;
+            return new ESSNotificationTelemetryEvent
+            {
+                campaignId = ESSJsonCodec.GetString(obj, "campaignId") ?? string.Empty,
+                installationUuid = ESSJsonCodec.GetString(obj, "installationUuid") ?? string.Empty,
+                packageName = ESSJsonCodec.GetString(obj, "packageName") ?? string.Empty,
+                eventType = ESSJsonCodec.GetString(obj, "eventType") ?? string.Empty,
+                notificationId = ESSJsonCodec.GetString(obj, "notificationId") ?? string.Empty,
+                payloadVersion = ESSJsonCodec.GetString(obj, "payloadVersion") ?? "1",
+                occurredAtUtc = ESSJsonCodec.GetString(obj, "occurredAtUtc") ?? string.Empty
+            };
+        }
+    }
+
+    /// <summary>
+    /// Lightweight session heartbeat contract updating verified player activity timestamps
+    /// regardless of notification permission state.
+    /// </summary>
+    [Serializable]
+    public sealed class ESSInstallationHeartbeat
+    {
+        public string installationUuid;
+        public string appVersion;
+        public string sdkVersion;
+        public string permissionStatus;
+        public string timezone;
+
+        public string ToJson()
+        {
+            var dict = new Dictionary<string, object>(5)
+            {
+                ["installationUuid"] = installationUuid ?? string.Empty,
+                ["appVersion"] = appVersion ?? "1.0.0",
+                ["sdkVersion"] = sdkVersion ?? "1.4.0",
+                ["permissionStatus"] = permissionStatus ?? "UNKNOWN",
+                ["timezone"] = timezone ?? "Asia/Kolkata"
             };
             return ESSJsonCodec.SerializeObject(dict);
         }

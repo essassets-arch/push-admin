@@ -131,7 +131,13 @@ public class ESSFirebaseMessagingService extends FirebaseMessagingService {
             // Deliver straight to Unity in foreground without posting a duplicate system tray alert
             ESSAndroidNotificationBridge.emitMessage(title, body, true, false, data);
         } else {
-            // Background data-only message: display a single system notification cleanly
+            // Background/terminated data-only message: record native receipt immediately and display alert
+            String campaignId = data.containsKey("campaignId") ? data.get("campaignId") : data.get("campaign_id");
+            ESSAndroidNotificationBridge.reportNativeTelemetryAsync(
+                    getApplicationContext(),
+                    campaignId,
+                    msgId,
+                    "notification_received");
             ESSAndroidNotificationBridge.showBackgroundSystemNotification(
                     getApplicationContext(),
                     title,

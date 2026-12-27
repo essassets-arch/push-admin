@@ -17,6 +17,7 @@ import { AuthenticatedAdmin } from '../../common/decorators/auth.decorators';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { RealtimeAnalyticsService } from '../../common/realtime/realtime-analytics.service';
 import { AuditService } from '../audit/audit.service';
+import { TargetingService } from '../targeting/targeting.service';
 import { ImportStoreDownloadsDto } from './analytics.dto';
 
 export interface DateRangeFilter {
@@ -137,6 +138,7 @@ export class AnalyticsService {
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
     private readonly realtimeAnalytics: RealtimeAnalyticsService,
+    private readonly targetingService: TargetingService,
   ) {}
 
   resolveDateRange(filter: DateRangeFilter): { from: Date; to: Date; preset: string } {
@@ -396,14 +398,15 @@ export class AnalyticsService {
 
     const [
       games,
-      instMatrix,
+      eligibilityReport,
       verifiedActiveRows,
       registeredInRangeGroups,
       storeGroups,
       storeLatest,
       storeAllTimeBounds,
-      campaignAgg,
+      campaignReconciliation,
       deliveryByGameRows,
+      retryAttemptRows,
       eventByGameRows,
       uniqueGlobalEventRows,
       recentClicksRaw,
@@ -424,12 +427,12 @@ export class AnalyticsService {
           lastActivityAt: true,
         },
       }),
-      this.prisma.deviceInstallation.groupBy({
-        by: ['gameId', 'platform', 'status', 'tokenStatus', 'permissionStatus'],
-        where: instScopeWhere,
-        _count: { _all: true },
+      // SINGLE CENTRALIZED ELIGIBILITY SERVICE shared across /analytics, /send, /devices, /history
+      this.targetingService.getAudienceEligibilityBreakdown({
+        gameIds: validGameId ? [validGameId] : undefined,
+        platform: validPlatform,
       }),
-      // Verified active players: requires real heartbeat OR repeat session activity strictly after initial registration (never conflated with registered device count!)
+      // Verified active players across ALL installations (never restricted to valid tokens or notification-enabled devices!)
       this.prisma.$queryRaw<
         Array<{
           game_id: string;
@@ -459,8 +462,6 @@ export class AnalyticsService {
           ) AS active_in_range
         FROM device_installations i
         WHERE i.deleted_at IS NULL
-          AND i.status = 'ACTIVE'
-          AND i.token_status = 'VALID'
           ${gameSqlFilter}
           ${platSqlFilter}
         GROUP BY i.game_id
@@ -491,28 +492,52 @@ export class AnalyticsService {
         _sum: { downloads: true },
         _count: { _all: true },
       }),
+      // Executed campaign & game-scoped target snapshot reconciliation (strictly excludes DRAFT/SCHEDULED/CANCELLED from sent metrics!)
       validPlatform
-        ? this.prisma.$queryRaw<Array<{ campaign_count: bigint }>>(Prisma.sql`
-            SELECT COUNT(DISTINCT d.campaign_id) AS campaign_count
+        ? this.prisma.$queryRaw<Array<{ executed_campaigns: bigint }>>(Prisma.sql`
+            SELECT COUNT(DISTINCT d.campaign_id) AS executed_campaigns
             FROM notification_deliveries d
+            INNER JOIN notification_campaigns c ON c.id = d.campaign_id AND c.deleted_at IS NULL
             INNER JOIN device_installations i ON i.id = d.installation_id
             WHERE d.created_at >= ${range.from}
               AND d.created_at <= ${range.to}
+              AND c.status NOT IN ('DRAFT', 'SCHEDULED', 'CANCELLED')
               AND NOT EXISTS (
                 SELECT 1 FROM notification_deliveries r WHERE r.retry_of_delivery_id = d.id
               )
               ${delGameSqlFilter}
               ${platSqlFilter}
-          `).then((rows) => ({ _count: { _all: Number(rows[0]?.campaign_count ?? 0) } }))
-        : this.prisma.notificationCampaign.aggregate({
-            where: {
-              deletedAt: null,
-              createdAt: { gte: range.from, lte: range.to },
-              ...(validGameId ? { targets: { some: { gameId: validGameId } } } : {}),
-            },
-            _count: { _all: true },
-          }),
-      // Latest (non-superseded) delivery attempts per game
+          `).then((rows) => ({
+            executedCampaigns: Number(rows[0]?.executed_campaigns ?? 0),
+            draftOrScheduledCampaigns: 0,
+            snapshotTargeted: null as number | null,
+          }))
+        : this.prisma.$queryRaw<
+            Array<{
+              executed_campaigns: bigint;
+              draft_or_scheduled: bigint;
+              snapshot_targeted: bigint;
+            }>
+          >(Prisma.sql`
+            SELECT
+              COUNT(DISTINCT c.id) FILTER (WHERE c.status NOT IN ('DRAFT', 'SCHEDULED', 'CANCELLED')) AS executed_campaigns,
+              COUNT(DISTINCT c.id) FILTER (WHERE c.status IN ('DRAFT', 'SCHEDULED')) AS draft_or_scheduled,
+              COALESCE(
+                SUM(nt.estimated_installations) FILTER (WHERE c.status NOT IN ('DRAFT', 'SCHEDULED', 'CANCELLED')),
+                0
+              ) AS snapshot_targeted
+            FROM notification_campaigns c
+            INNER JOIN notification_targets nt ON nt.campaign_id = c.id
+            WHERE c.deleted_at IS NULL
+              AND c.created_at >= ${range.from}
+              AND c.created_at <= ${range.to}
+              ${validGameId ? Prisma.sql`AND nt.game_id = ${validGameId}::uuid` : Prisma.empty}
+          `).then((rows) => ({
+            executedCampaigns: Number(rows[0]?.executed_campaigns ?? 0),
+            draftOrScheduledCampaigns: Number(rows[0]?.draft_or_scheduled ?? 0),
+            snapshotTargeted: Number(rows[0]?.snapshot_targeted ?? 0),
+          })),
+      // Mutually exclusive latest (non-superseded) recipient outcomes per game (excludes retry chains from unique recipient counts!)
       this.prisma.$queryRaw<
         Array<{
           game_id: string;
@@ -520,7 +545,10 @@ export class AnalyticsService {
           fcm_accepted: bigint;
           failed_permanent: bigint;
           failed_transient: bigint;
-          pending_count: bigint;
+          pending_queued: bigint;
+          processing_submitted: bigint;
+          skipped_preflight: bigint;
+          cancelled_other: bigint;
         }>
       >(Prisma.sql`
         SELECT
@@ -529,7 +557,10 @@ export class AnalyticsService {
           COUNT(*) FILTER (WHERE d.status = 'FCM_ACCEPTED') AS fcm_accepted,
           COUNT(*) FILTER (WHERE d.status = 'FAILED_PERMANENT') AS failed_permanent,
           COUNT(*) FILTER (WHERE d.status = 'FAILED_TRANSIENT') AS failed_transient,
-          COUNT(*) FILTER (WHERE d.status IN ('QUEUED', 'SUBMITTED')) AS pending_count
+          COUNT(*) FILTER (WHERE d.status = 'QUEUED') AS pending_queued,
+          COUNT(*) FILTER (WHERE d.status = 'SUBMITTED') AS processing_submitted,
+          COUNT(*) FILTER (WHERE d.status = 'CANCELLED' AND d.error_code LIKE 'PREFLIGHT_PRUNED%') AS skipped_preflight,
+          COUNT(*) FILTER (WHERE d.status = 'CANCELLED' AND (d.error_code IS NULL OR d.error_code NOT LIKE 'PREFLIGHT_PRUNED%')) AS cancelled_other
         FROM notification_deliveries d
         LEFT JOIN device_installations i ON i.id = d.installation_id
         WHERE d.created_at >= ${range.from}
@@ -540,6 +571,17 @@ export class AnalyticsService {
           ${delGameSqlFilter}
           ${platSqlFilter}
         GROUP BY d.game_id
+      `),
+      // Separate retry attempts count (never mixed with or subtracted from unique campaign recipients)
+      this.prisma.$queryRaw<Array<{ retry_attempts: bigint }>>(Prisma.sql`
+        SELECT COUNT(*) AS retry_attempts
+        FROM notification_deliveries d
+        LEFT JOIN device_installations i ON i.id = d.installation_id
+        WHERE d.created_at >= ${range.from}
+          AND d.created_at <= ${range.to}
+          AND d.retry_of_delivery_id IS NOT NULL
+          ${delGameSqlFilter}
+          ${platSqlFilter}
       `),
       // Deduplicated recipient-level events per game
       this.prisma.$queryRaw<
@@ -666,7 +708,6 @@ export class AnalyticsService {
       ),
     ]);
 
-    const targetingByGame = new Map(games.map((g) => [g.id, g.targetingEnabled]));
     const active24hByGame = new Map(verifiedActiveRows.map((r) => [r.game_id, Number(r.active_24h)]));
     const active7dByGame = new Map(verifiedActiveRows.map((r) => [r.game_id, Number(r.active_7d)]));
     const active30dByGame = new Map(verifiedActiveRows.map((r) => [r.game_id, Number(r.active_30d)]));
@@ -675,108 +716,8 @@ export class AnalyticsService {
     );
     const regRangeByGame = new Map(registeredInRangeGroups.map((r) => [r.gameId, r._count._all]));
 
-    // Aggregate per-game and global device metrics cleanly from one grouped query
-    type GameDeviceAgg = {
-      totalRegistered: number;
-      uninstalledDevices: number;
-      eligibleDevices: number;
-      androidRegistered: number;
-      iosRegistered: number;
-      androidEligible: number;
-      iosEligible: number;
-      granted: number;
-      provisional: number;
-      denied: number;
-      notDetermined: number;
-      unknown: number;
-      validTokens: number;
-      staleTokens: number;
-      invalidTokens: number;
-      unregisteredTokens: number;
-      statusActive: number;
-      statusDisabled: number;
-      statusRevoked: number;
-    };
-
-    const emptyDevAgg = (): GameDeviceAgg => ({
-      totalRegistered: 0,
-      uninstalledDevices: 0,
-      eligibleDevices: 0,
-      androidRegistered: 0,
-      iosRegistered: 0,
-      androidEligible: 0,
-      iosEligible: 0,
-      granted: 0,
-      provisional: 0,
-      denied: 0,
-      notDetermined: 0,
-      unknown: 0,
-      validTokens: 0,
-      staleTokens: 0,
-      invalidTokens: 0,
-      unregisteredTokens: 0,
-      statusActive: 0,
-      statusDisabled: 0,
-      statusRevoked: 0,
-    });
-
-    const devByGame = new Map<string, GameDeviceAgg>();
-    const globalDev = emptyDevAgg();
-
-    const addDevBucket = (
-      bucket: GameDeviceAgg,
-      row: (typeof instMatrix)[number],
-      gameTargetable: boolean,
-    ) => {
-      const c = row._count._all;
-      bucket.totalRegistered += c;
-      if (row.platform === AppPlatform.ANDROID) bucket.androidRegistered += c;
-      if (row.platform === AppPlatform.IOS) bucket.iosRegistered += c;
-
-      if (row.permissionStatus === PermissionStatus.GRANTED) bucket.granted += c;
-      else if (row.permissionStatus === PermissionStatus.PROVISIONAL) bucket.provisional += c;
-      else if (row.permissionStatus === PermissionStatus.DENIED) bucket.denied += c;
-      else if (row.permissionStatus === PermissionStatus.NOT_DETERMINED) bucket.notDetermined += c;
-      else bucket.unknown += c;
-
-      if (row.tokenStatus === TokenStatus.VALID) bucket.validTokens += c;
-      else if (row.tokenStatus === TokenStatus.STALE) bucket.staleTokens += c;
-      else if (row.tokenStatus === TokenStatus.INVALID) bucket.invalidTokens += c;
-      else bucket.unregisteredTokens += c;
-
-      if (row.status === InstallationStatus.ACTIVE) bucket.statusActive += c;
-      else if (row.status === InstallationStatus.DISABLED) bucket.statusDisabled += c;
-      else bucket.statusRevoked += c;
-
-      const isUninstalled =
-        row.tokenStatus === TokenStatus.UNREGISTERED ||
-        row.tokenStatus === TokenStatus.INVALID ||
-        row.status === InstallationStatus.DISABLED ||
-        row.status === InstallationStatus.REVOKED;
-      if (isUninstalled) {
-        bucket.uninstalledDevices += c;
-      }
-
-      const isEligible =
-        gameTargetable &&
-        row.status === InstallationStatus.ACTIVE &&
-        row.tokenStatus === TokenStatus.VALID &&
-        row.permissionStatus !== PermissionStatus.DENIED;
-
-      if (isEligible) {
-        bucket.eligibleDevices += c;
-        if (row.platform === AppPlatform.ANDROID) bucket.androidEligible += c;
-        if (row.platform === AppPlatform.IOS) bucket.iosEligible += c;
-      }
-    };
-
-    for (const row of instMatrix) {
-      const targetable = targetingByGame.get(row.gameId) ?? false;
-      const gBucket = devByGame.get(row.gameId) ?? emptyDevAgg();
-      addDevBucket(gBucket, row, targetable);
-      devByGame.set(row.gameId, gBucket);
-      addDevBucket(globalDev, row, targetable);
-    }
+    const globalDev = eligibilityReport.global;
+    const devByGame = eligibilityReport.byGame;
 
     // Aggregate store downloads honestly (null when zero store rows exist)
     const storeByGame = new Map<
@@ -822,7 +763,7 @@ export class AnalyticsService {
       storeByGame.set(row.gameId, gStore);
     }
 
-    // Aggregate deliveries & deduplicated events per game and globally
+    // Aggregate mutually-exclusive latest recipient deliveries per game and globally
     const delivByGame = new Map<
       string,
       {
@@ -831,33 +772,51 @@ export class AnalyticsService {
         failedPermanent: number;
         failedTransient: number;
         pending: number;
+        processing: number;
+        skipped: number;
+        cancelled: number;
       }
     >();
     let totalSubmitted = 0;
     let totalFcmAccepted = 0;
     let totalFailedPerm = 0;
     let totalFailedTrans = 0;
-    let totalPending = 0;
+    let totalPendingQueued = 0;
+    let totalProcessing = 0;
+    let totalSkipped = 0;
+    let totalCancelled = 0;
 
     for (const row of deliveryByGameRows) {
       const submitted = Number(row.submitted);
       const fcmAccepted = Number(row.fcm_accepted);
       const failedPermanent = Number(row.failed_permanent);
       const failedTransient = Number(row.failed_transient);
-      const pending = Number(row.pending_count);
+      const pending = Number(row.pending_queued);
+      const processing = Number(row.processing_submitted);
+      const skipped = Number(row.skipped_preflight);
+      const cancelled = Number(row.cancelled_other);
       delivByGame.set(row.game_id, {
         submitted,
         fcmAccepted,
         failedPermanent,
         failedTransient,
         pending,
+        processing,
+        skipped,
+        cancelled,
       });
       totalSubmitted += submitted;
       totalFcmAccepted += fcmAccepted;
       totalFailedPerm += failedPermanent;
       totalFailedTrans += failedTransient;
-      totalPending += pending;
+      totalPendingQueued += pending;
+      totalProcessing += processing;
+      totalSkipped += skipped;
+      totalCancelled += cancelled;
     }
+
+    const totalPending = totalPendingQueued + totalProcessing;
+    const totalRetryAttempts = Number(retryAttemptRows[0]?.retry_attempts ?? 0);
 
     const evtByGame = new Map<
       string,
@@ -911,11 +870,42 @@ export class AnalyticsService {
         ? Math.max(0, confirmedDeliveredCount - uniqueClicksCount)
         : null;
     const acceptedNotClicked = Math.max(0, totalFcmAccepted - uniqueClicksCount);
-    const totalCampaignsInRange = campaignAgg._count._all;
-    // Actual scoped targeted recipients from non-superseded recipient deliveries (100% game + platform + range aligned)
-    const totalTargetedRecipientsInRange = totalSubmitted + totalPending;
-
     const totalFailed = totalFailedPerm + totalFailedTrans;
+
+    // Exact mutually-exclusive campaign recipient reconciliation
+    const reconciledRecipientTotal =
+      totalFcmAccepted +
+      totalFailed +
+      totalPendingQueued +
+      totalProcessing +
+      totalSkipped +
+      totalCancelled;
+    const totalCampaignsInRange = campaignReconciliation.executedCampaigns;
+    const draftOrScheduledCampaigns = campaignReconciliation.draftOrScheduledCampaigns;
+    const totalTargetedRecipientsInRange =
+      campaignReconciliation.snapshotTargeted !== null
+        ? Math.max(campaignReconciliation.snapshotTargeted, reconciledRecipientTotal)
+        : reconciledRecipientTotal;
+    const unreconciledRecipients = Math.max(
+      0,
+      totalTargetedRecipientsInRange - reconciledRecipientTotal,
+    );
+
+    // Honest delivery coverage & standardized CTR reliability gate
+    const unconfirmedDeliveries = Math.max(0, totalFcmAccepted - confirmedDeliveredCount);
+    const confirmedDeliveryRatePct =
+      totalFcmAccepted > 0 && confirmedDeliveredCount > 0
+        ? pct(confirmedDeliveredCount, totalFcmAccepted)
+        : null;
+    const deliveryCoverageReliable =
+      confirmedDeliveredCount >= 10 &&
+      totalFcmAccepted > 0 &&
+      confirmedDeliveredCount / totalFcmAccepted >= 0.1;
+    const deliveryTelemetryNote =
+      totalFcmAccepted > 0 && !deliveryCoverageReliable
+        ? `${unconfirmedDeliveries.toLocaleString('en-US')} of ${totalFcmAccepted.toLocaleString('en-US')} accepted sends have no device delivery receipt yet. Android & iOS display notifications do not report background/terminated receipts on older SDK builds — unconfirmed does not mean failed.`
+        : null;
+
     const totalClicked = uniqueClicksCount;
     const totalActivePlayers24h = verifiedActiveRows.reduce(
       (acc, r) => acc + Number(r.active_24h),
@@ -975,7 +965,28 @@ export class AnalyticsService {
     }
 
     const perGame = games.map((g) => {
-      const dev = devByGame.get(g.id) ?? emptyDevAgg();
+      const dev = devByGame.get(g.id) ?? {
+        totalRegistered: 0,
+        androidRegistered: 0,
+        iosRegistered: 0,
+        eligibleDevices: 0,
+        androidEligible: 0,
+        iosEligible: 0,
+        ineligibleDevices: 0,
+        permissions: { granted: 0, provisional: 0, denied: 0, notDetermined: 0, unknown: 0 },
+        tokens: { valid: 0, stale: 0, invalid: 0, unregistered: 0 },
+        statuses: { active: 0, disabled: 0, revoked: 0 },
+        exclusionBreakdown: {
+          grantedButUnregisteredToken: 0,
+          grantedButInvalidOrStaleToken: 0,
+          permissionDeniedValidToken: 0,
+          permissionDeniedInactiveToken: 0,
+          deviceDisabledOrRevoked: 0,
+          gameTargetingPaused: 0,
+          otherIneligible: 0,
+          grantedButIneligibleTotal: 0,
+        },
+      };
       const st = storeByGame.get(g.id);
       const dlv = delivByGame.get(g.id) ?? {
         submitted: 0,
@@ -983,6 +994,9 @@ export class AnalyticsService {
         failedPermanent: 0,
         failedTransient: 0,
         pending: 0,
+        processing: 0,
+        skipped: 0,
+        cancelled: 0,
       };
       const evt = evtByGame.get(g.id) ?? {
         confirmedDelivered: 0,
@@ -996,6 +1010,10 @@ export class AnalyticsService {
       const gFailed = dlv.failedPermanent + dlv.failedTransient;
       const gClicked = evt.uniqueClicks;
       const gDownloads = st && st.rowCount > 0 ? st.total : null;
+      const gDeliveryReliable =
+        evt.confirmedDelivered >= 10 &&
+        dlv.fcmAccepted > 0 &&
+        evt.confirmedDelivered / dlv.fcmAccepted >= 0.1;
 
       return {
         id: g.id,
@@ -1011,7 +1029,8 @@ export class AnalyticsService {
         iosDownloads: st?.ios ?? null,
         totalRegistered: dev.totalRegistered,
         uninstalledDevices: null, // Store-confirmed uninstalls unavailable; never conflate unregistered tokens with uninstalls
-        unregisteredTokens: dev.unregisteredTokens,
+        unregisteredTokens: dev.tokens.unregistered,
+        ineligibleDevices: dev.ineligibleDevices,
         registeredInRange: regRangeByGame.get(g.id) ?? 0,
         activeDevices: active30dByGame.get(g.id) ?? 0,
         activePlayers24h: active24hByGame.get(g.id) ?? 0,
@@ -1020,13 +1039,7 @@ export class AnalyticsService {
         eligibleDevices: dev.eligibleDevices,
         androidRegistered: dev.androidRegistered,
         iosRegistered: dev.iosRegistered,
-        permissions: {
-          granted: dev.granted,
-          provisional: dev.provisional,
-          denied: dev.denied,
-          notDetermined: dev.notDetermined,
-          unknown: dev.unknown,
-        },
+        permissions: dev.permissions,
         messagesSubmitted: dlv.submitted,
         fcmAccepted: dlv.fcmAccepted,
         confirmedDelivered: evt.confirmedDelivered > 0 ? evt.confirmedDelivered : null,
@@ -1040,10 +1053,11 @@ export class AnalyticsService {
         clicked: gClicked,
         totalClicks: evt.totalClicks,
         rates: {
-          allowedRatePct: pct(dev.granted, dev.totalRegistered),
+          allowedRatePct: pct(dev.permissions.granted, dev.totalRegistered),
           fcmAcceptanceRatePct: pct(dlv.fcmAccepted, dlv.submitted),
-          clickRateVsConfirmedDeliveredPct:
-            evt.confirmedDelivered > 0 ? pct(gClicked, evt.confirmedDelivered) : null,
+          clickRateVsConfirmedDeliveredPct: gDeliveryReliable
+            ? pct(gClicked, evt.confirmedDelivered)
+            : null,
           clickRateVsAcceptedPct: pct(gClicked, dlv.fcmAccepted),
           clickRateVsDisplayedPct: pct(gClicked, evt.displayed),
         },
@@ -1115,41 +1129,38 @@ export class AnalyticsService {
         activePlayers30d: totalActiveDevices30d,
         activeInRange: totalActiveInRange,
         eligibleDevices: globalDev.eligibleDevices,
-        ineligibleDevices: Math.max(0, globalDev.totalRegistered - globalDev.eligibleDevices),
+        ineligibleDevices: globalDev.ineligibleDevices,
         androidRegistered: globalDev.androidRegistered,
         iosRegistered: globalDev.iosRegistered,
         androidEligible: globalDev.androidEligible,
         iosEligible: globalDev.iosEligible,
         permissions: {
-          granted: globalDev.granted,
-          provisional: globalDev.provisional,
-          denied: globalDev.denied,
-          notDetermined: globalDev.notDetermined,
-          unknown: globalDev.unknown,
-          optInRatePct: pct(globalDev.granted, globalDev.totalRegistered),
-          deniedRatePct: pct(globalDev.denied, globalDev.totalRegistered),
+          ...globalDev.permissions,
+          optInRatePct: pct(globalDev.permissions.granted, globalDev.totalRegistered),
+          deniedRatePct: pct(globalDev.permissions.denied, globalDev.totalRegistered),
         },
-        tokenHealth: {
-          valid: globalDev.validTokens,
-          stale: globalDev.staleTokens,
-          invalid: globalDev.invalidTokens,
-          unregistered: globalDev.unregisteredTokens,
-        },
-        statusBreakdown: {
-          active: globalDev.statusActive,
-          disabled: globalDev.statusDisabled,
-          revoked: globalDev.statusRevoked,
-        },
+        tokenHealth: globalDev.tokens,
+        statusBreakdown: globalDev.statuses,
+        exclusionBreakdown: globalDev.exclusionBreakdown,
       },
       notifications: {
         totalCampaigns: totalCampaignsInRange,
+        draftOrScheduledCampaigns,
         targetedRecipients: totalTargetedRecipientsInRange,
         submitted: totalSubmitted,
         fcmAccepted: totalFcmAccepted,
         confirmedDelivered: confirmedDeliveredCount > 0 ? confirmedDeliveredCount : null,
         confirmedDeliveredRaw: confirmedDeliveredCount,
+        unconfirmedDeliveries,
+        deliveryCoverageReliable,
+        deliveryTelemetryNote,
         impressions: impressionsCount > 0 ? impressionsCount : null,
         pending: totalPending,
+        processing: totalProcessing,
+        skipped: totalSkipped,
+        cancelled: totalCancelled,
+        retryAttempts: totalRetryAttempts,
+        unreconciledRecipients,
         failed: totalFailed,
         failedPermanent: totalFailedPerm,
         failedTransient: totalFailedTrans,
@@ -1165,23 +1176,18 @@ export class AnalyticsService {
         rates: {
           registeredVsDownloadsPct:
             totalDownloads !== null ? pct(globalDev.totalRegistered, totalDownloads) : null,
-          allowedVsRegisteredPct: pct(globalDev.granted, globalDev.totalRegistered),
-          deniedVsRegisteredPct: pct(globalDev.denied, globalDev.totalRegistered),
+          allowedVsRegisteredPct: pct(globalDev.permissions.granted, globalDev.totalRegistered),
+          deniedVsRegisteredPct: pct(globalDev.permissions.denied, globalDev.totalRegistered),
           eligibleVsRegisteredPct: pct(globalDev.eligibleDevices, globalDev.totalRegistered),
           fcmAcceptanceRatePct: pct(totalFcmAccepted, totalSubmitted),
-          deliveryRatePct:
-            confirmedDeliveredCount > 0
-              ? pct(
-                  confirmedDeliveredCount,
-                  totalTargetedRecipientsInRange > 0
-                    ? totalTargetedRecipientsInRange
-                    : totalFcmAccepted,
-                )
-              : null,
+          attemptFailureRatePct: pct(totalFailed, totalSubmitted),
+          deliveryRatePct: confirmedDeliveryRatePct,
           receivedVsAcceptedPct: pct(totalReceived, totalFcmAccepted),
           displayedVsAcceptedPct: pct(totalDisplayed, totalFcmAccepted),
-          clickRateVsConfirmedDeliveredPct:
-            confirmedDeliveredCount > 0 ? pct(uniqueClicksCount, confirmedDeliveredCount) : null,
+          sentBasedCtrPct: pct(uniqueClicksCount, totalFcmAccepted),
+          clickRateVsConfirmedDeliveredPct: deliveryCoverageReliable
+            ? pct(uniqueClicksCount, confirmedDeliveredCount)
+            : null,
           clickRateVsAcceptedPct: pct(uniqueClicksCount, totalFcmAccepted),
           clickRateVsDisplayedPct: pct(uniqueClicksCount, totalDisplayed),
         },

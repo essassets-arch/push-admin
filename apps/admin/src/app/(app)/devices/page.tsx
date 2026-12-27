@@ -81,17 +81,24 @@ function DevicesContent() {
     totalPages: 1,
   });
 
-  const [dateRange, setDateRange] = useState<DateRangeValue>(() => createDateRangeState('30d'));
+  const [dateRange, setDateRange] = useState<DateRangeValue>(() => {
+    const rawPreset = (searchParams.get('preset') || '30d').toLowerCase();
+    const valid = ['today', 'yesterday', '7d', '30d', '90d', 'all'].includes(rawPreset)
+      ? (rawPreset as DateRangeValue['preset'])
+      : '30d';
+    return createDateRangeState(valid);
+  });
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [gameId, setGameId] = useState(searchParams.get('gameId') || '');
   const [platform, setPlatform] = useState(searchParams.get('platform') || '');
   const [appVersion, setAppVersion] = useState('');
   const [status, setStatus] = useState(searchParams.get('status') || '');
-  const [tokenStatus, setTokenStatus] = useState('');
+  const [tokenStatus, setTokenStatus] = useState(searchParams.get('tokenStatus') || '');
   const [permissionStatus, setPermissionStatus] = useState(
     searchParams.get('permissionStatus') || '',
   );
+  const [eligibility, setEligibility] = useState(searchParams.get('eligibility') || '');
   const [onlyStale, setOnlyStale] = useState(searchParams.get('onlyStale') === 'true');
   const [onlyDuplicates, setOnlyDuplicates] = useState(
     searchParams.get('onlyDuplicates') === 'true',
@@ -159,6 +166,7 @@ function DevicesContent() {
       if (status) qs.set('status', status);
       if (tokenStatus) qs.set('tokenStatus', tokenStatus);
       if (permissionStatus) qs.set('permissionStatus', permissionStatus);
+      if (eligibility) qs.set('eligibility', eligibility);
       if (onlyStale) qs.set('onlyStale', 'true');
       if (onlyDuplicates) qs.set('onlyDuplicates', 'true');
 
@@ -181,6 +189,7 @@ function DevicesContent() {
     status,
     tokenStatus,
     permissionStatus,
+    eligibility,
     onlyStale,
     onlyDuplicates,
     dateRange,
@@ -309,6 +318,7 @@ function DevicesContent() {
           setDateRange(next);
           setPage(1);
         }}
+        extendedPresets={dateRange.preset === 'all' || dateRange.preset === '90d'}
         idPrefix="devices-date"
         className="mb-4"
       />
@@ -490,8 +500,8 @@ function DevicesContent() {
             </div>
             <p className="mt-2.5 text-[11px] text-[#8E95A9]">
               Valid: <strong className="text-[#15803D]">{formatNumber(summary.tokens.valid)}</strong>{' '}
-              · Stale:{' '}
-              <strong className="text-[#B45309]">{formatNumber(summary.tokens.stale)}</strong> ·
+              · Unreg.:{' '}
+              <strong className="text-[#B45309]">{formatNumber(summary.tokens.unregistered)}</strong> ·
               Invalid:{' '}
               <strong className="text-[#DC2626]">{formatNumber(summary.tokens.invalid)}</strong>
             </p>
@@ -612,6 +622,23 @@ function DevicesContent() {
             <option value="STALE">Stale</option>
             <option value="INVALID">Invalid</option>
             <option value="UNREGISTERED">Unregistered</option>
+          </select>
+
+          <select
+            id="devices-eligibility-filter"
+            name="devicesEligibility"
+            aria-label="Filter by push eligibility"
+            value={eligibility}
+            onChange={(e) => {
+              setEligibility(e.target.value);
+              setPage(1);
+            }}
+            className="h-8.5 rounded-full border border-[#E2E5F0] bg-[#FAFBFD] pr-8 pl-3.5 text-xs font-medium text-[#0E1117] focus:border-[#8B92F6] focus:bg-white"
+          >
+            <option value="">All Eligibility</option>
+            <option value="ELIGIBLE">Ready to Notify (Eligible)</option>
+            <option value="INELIGIBLE">Ineligible Devices</option>
+            <option value="GRANTED_INELIGIBLE">Granted but Ineligible</option>
           </select>
 
           <button

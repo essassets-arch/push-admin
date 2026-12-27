@@ -587,6 +587,17 @@ export interface GameAnalyticsRow {
   };
 }
 
+export interface EligibilityExclusionBreakdown {
+  grantedButUnregisteredToken: number;
+  grantedButInvalidOrStaleToken: number;
+  permissionDeniedValidToken: number;
+  permissionDeniedInactiveToken: number;
+  deviceDisabledOrRevoked: number;
+  gameTargetingPaused: number;
+  otherIneligible: number;
+  grantedButIneligibleTotal: number;
+}
+
 export interface PublisherPerGameRow {
   id: string;
   slug: string;
@@ -602,6 +613,7 @@ export interface PublisherPerGameRow {
   totalRegistered: number;
   uninstalledDevices?: number | null;
   unregisteredTokens?: number;
+  ineligibleDevices?: number;
   registeredInRange: number;
   activeDevices: number;
   activePlayers24h?: number;
@@ -709,16 +721,26 @@ export interface PublisherAnalyticsResponse {
       disabled: number;
       revoked: number;
     };
+    exclusionBreakdown?: EligibilityExclusionBreakdown;
   };
   notifications: {
     totalCampaigns?: number;
+    draftOrScheduledCampaigns?: number;
     targetedRecipients?: number;
     submitted: number;
     fcmAccepted: number;
     confirmedDelivered?: number | null;
     confirmedDeliveredRaw?: number;
+    unconfirmedDeliveries?: number;
+    deliveryCoverageReliable?: boolean;
+    deliveryTelemetryNote?: string | null;
     impressions?: number | null;
     pending?: number;
+    processing?: number;
+    skipped?: number;
+    cancelled?: number;
+    retryAttempts?: number;
+    unreconciledRecipients?: number;
     failed: number;
     failedPermanent: number;
     failedTransient: number;
@@ -737,9 +759,11 @@ export interface PublisherAnalyticsResponse {
       deniedVsRegisteredPct?: number | null;
       eligibleVsRegisteredPct: number | null;
       fcmAcceptanceRatePct: number | null;
+      attemptFailureRatePct?: number | null;
       deliveryRatePct?: number | null;
       receivedVsAcceptedPct: number | null;
       displayedVsAcceptedPct: number | null;
+      sentBasedCtrPct?: number | null;
       clickRateVsConfirmedDeliveredPct?: number | null;
       clickRateVsAcceptedPct: number | null;
       clickRateVsDisplayedPct: number | null;
@@ -795,6 +819,7 @@ export interface DeviceBreakdownSummary {
   totalRegistered: number;
   activeDevices: number;
   eligibleDevices: number;
+  ineligibleDevices?: number;
   androidCount: number;
   iosCount: number;
   permissions: {
@@ -815,6 +840,7 @@ export interface DeviceBreakdownSummary {
     disabled: number;
     revoked: number;
   };
+  exclusionBreakdown?: EligibilityExclusionBreakdown;
   attestations: {
     verified: number;
     signedKey: number;

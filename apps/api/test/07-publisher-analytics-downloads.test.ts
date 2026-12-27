@@ -69,12 +69,31 @@ describe('07 — Publisher Analytics Funnel, Store Downloads Import & Device Bre
     expect(typeof res.body.devices.activePlayers30d).toBe('number');
     expect(res.body.devices.activePlayers30d).toBeLessThanOrEqual(res.body.devices.totalRegistered);
     expect(res.body.devices).toHaveProperty('eligibleDevices');
+    expect(res.body.devices.eligibleDevices + res.body.devices.ineligibleDevices).toBe(
+      res.body.devices.totalRegistered,
+    );
+    const ex = res.body.devices.exclusionBreakdown;
+    expect(ex).toBeDefined();
+    expect(
+      ex.grantedButUnregisteredToken +
+        ex.grantedButInvalidOrStaleToken +
+        ex.permissionDeniedValidToken +
+        ex.permissionDeniedInactiveToken +
+        ex.deviceDisabledOrRevoked +
+        ex.gameTargetingPaused +
+        ex.otherIneligible,
+    ).toBe(res.body.devices.ineligibleDevices);
     expect(res.body.devices.permissions).toHaveProperty('provisional');
     expect(res.body.notifications).toHaveProperty('submitted');
     expect(res.body.notifications).toHaveProperty('fcmAccepted');
     expect(res.body.notifications).toHaveProperty('confirmedDelivered');
+    expect(res.body.notifications).toHaveProperty('unconfirmedDeliveries');
+    expect(res.body.notifications).toHaveProperty('unreconciledRecipients');
+    expect(res.body.notifications).toHaveProperty('retryAttempts');
     expect(res.body.notifications).toHaveProperty('uniqueClicks');
     expect(res.body.notifications).toHaveProperty('deliveredButNotClicked');
+    expect(res.body.notifications.rates).toHaveProperty('sentBasedCtrPct');
+    expect(res.body.notifications.rates).toHaveProperty('attemptFailureRatePct');
     expect(res.body.notifications).toHaveProperty('received');
     expect(res.body.notifications).toHaveProperty('displayed');
     expect(res.body.notifications).toHaveProperty('clicked');
@@ -242,6 +261,32 @@ describe('07 — Publisher Analytics Funnel, Store Downloads Import & Device Bre
     expect(res.body.permissions).toHaveProperty('denied');
     expect(res.body.tokens).toHaveProperty('valid');
     expect(res.body.attestations).toHaveProperty('verified');
+    expect(res.body.eligibleDevices + res.body.ineligibleDevices).toBe(res.body.totalRegistered);
+
+    // Clickable eligibility filters on /devices must reconcile 100% with /installations/summary
+    const [eligList, ineligList, grantedIneligList] = await Promise.all([
+      request(ctx.app.getHttpServer())
+        .get('/api/v1/installations?preset=all&eligibility=ELIGIBLE&limit=1')
+        .set('Cookie', superCookie)
+        .expect(200),
+      request(ctx.app.getHttpServer())
+        .get('/api/v1/installations?preset=all&eligibility=INELIGIBLE&limit=1')
+        .set('Cookie', superCookie)
+        .expect(200),
+      request(ctx.app.getHttpServer())
+        .get('/api/v1/installations?preset=all&eligibility=GRANTED_INELIGIBLE&limit=1')
+        .set('Cookie', superCookie)
+        .expect(200),
+    ]);
+
+    expect(eligList.body.pagination.total).toBe(res.body.eligibleDevices);
+    expect(ineligList.body.pagination.total).toBe(res.body.ineligibleDevices);
+    expect(eligList.body.pagination.total + ineligList.body.pagination.total).toBe(
+      res.body.totalRegistered,
+    );
+    expect(grantedIneligList.body.pagination.total).toBe(
+      res.body.exclusionBreakdown.grantedButIneligibleTotal,
+    );
   });
 
   it('decodes Google Play UTF-16LE CSV reports and parses Apple Sales TSV excluding updates', () => {
