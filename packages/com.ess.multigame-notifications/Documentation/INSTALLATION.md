@@ -102,7 +102,7 @@ Once tagged in a shared Git repository, games can pin an immutable version tag w
      - `ExpectedFirebaseProjectId`: `ess-multigame-notifications`
      - `ExpectedFirebaseAppId`: `1:403886749307:android:84e86a26eebf5b0a96d4de`
      - `BackendBaseUrl`: `https://<approved-push-backend-domain>` (HTTPS required because Block Grid Zen enforces `usesCleartextTraffic="false"`)
-     - `PermissionPromptMode`: `ManualOnly` (invoke `ESSNotificationManager.Instance.RequestNotificationPermission()` after the player completes their first level/tutorial)
+     - `PermissionPromptMode`: `PromptOnceOnFirstInit` (default — automatically prompts once on first launch with zero login required; never nags again if denied)
 7. **Run Built-In Validator Before Building**
    - Click **Validate Setup & google-services.json** on `ESSNotificationSettings.asset` (or menu **Tools → ESS Notifications → Validate Push Setup**).
    - Confirm **0 Errors** and **0 Warnings** before running a Development APK build for physical Android QA.

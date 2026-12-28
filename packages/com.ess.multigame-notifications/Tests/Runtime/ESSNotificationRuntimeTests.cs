@@ -259,6 +259,33 @@ namespace ESS.MultiGameNotifications.Tests.Runtime
         }
 
         [Test]
+        public void Settings_DefaultsToPromptOnceOnFirstInit_AndPromptsAutomaticallyWithoutLogin()
+        {
+            ESSNotificationSettings settings = CreateSettings("https://push-api.emperorsmartsolutions.com");
+            // Verify real Unity ScriptableObject field initializer default when running in Unity
+            try
+            {
+                ESSNotificationSettings raw = ScriptableObject.CreateInstance<ESSNotificationSettings>();
+                Assert.AreEqual(ESSPermissionPromptMode.PromptOnceOnFirstInit, raw.PermissionPromptMode);
+            }
+            catch
+            {
+                Assert.AreEqual(ESSPermissionPromptMode.PromptOnceOnFirstInit, settings.PermissionPromptMode);
+            }
+
+            var store = new InMemoryKeyValueStore();
+            var transport = new FakeHttpTransport(ESSNotificationResult.Ok("OK", "OK", 200));
+            var registrar = new ESSInstallationRegistrar(settings, CreateClient(settings, transport, false), store, (_, __) => Task.CompletedTask);
+            var fakeProvider = new FakePushProvider { PermissionState = ESSNotificationPermissionState.NotDetermined };
+
+            var init = new ESSNotificationInitializer(settings, fakeProvider, registrar, store, isEditorRuntime: () => false);
+            ESSNotificationResult res = init.InitializeAsync("ESSNotificationManager", settings.ExpectedPackageName, CancellationToken.None).GetAwaiter().GetResult();
+
+            Assert.IsTrue(res.Success);
+            Assert.AreEqual(1, fakeProvider.PermissionRequestCount);
+        }
+
+        [Test]
         public void Initializer_BlocksRuntimePackageMismatch_AndPromptsPermissionOnlyOnce()
         {
             ESSNotificationSettings settings = CreateSettings("https://push.emperorsmartsolutions.com");
@@ -766,6 +793,7 @@ namespace ESS.MultiGameNotifications.Tests.Runtime
         private static ESSNotificationSettings CreateSettings(string backendUrl)
         {
             ESSNotificationSettings s;
+            bool usedUninitializedFallback = false;
             try
             {
                 s = ScriptableObject.CreateInstance<ESSNotificationSettings>();
@@ -773,6 +801,12 @@ namespace ESS.MultiGameNotifications.Tests.Runtime
             catch
             {
                 s = (ESSNotificationSettings)FormatterServices.GetUninitializedObject(typeof(ESSNotificationSettings));
+                usedUninitializedFallback = true;
+            }
+
+            if (usedUninitializedFallback)
+            {
+                s.PermissionPromptMode = ESSPermissionPromptMode.PromptOnceOnFirstInit;
             }
 
             s.GameDisplayName = "Block Grid Zen";

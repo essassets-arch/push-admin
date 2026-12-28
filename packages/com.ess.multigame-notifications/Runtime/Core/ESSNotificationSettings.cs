@@ -97,8 +97,9 @@ namespace ESS.MultiGameNotifications.Core
         [Tooltip("Optional: permits DebugAppCheckProviderFactory strictly in debuggable Android builds. Strictly ignored in Release Play Store builds.")]
         public bool AllowDebugAppCheckInDevBuilds = false;
 
-        [Header("Android 13+ Notification Permission & Channel")]
-        public ESSPermissionPromptMode PermissionPromptMode = ESSPermissionPromptMode.ManualOnly;
+        [Header("Android 13+ / iOS Notification Permission & Channel")]
+        [Tooltip("Defaults to PromptOnceOnFirstInit so Android 13+ and iOS players are prompted automatically on first launch (no login required, never nags again).")]
+        public ESSPermissionPromptMode PermissionPromptMode = ESSPermissionPromptMode.PromptOnceOnFirstInit;
         public string DefaultChannelId = "ess_general_alerts";
         public string DefaultChannelName = "Game Alerts & Rewards";
         public string DefaultChannelDescription = "Tournament starts, daily rewards, and special game announcements.";

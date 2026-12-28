@@ -27,7 +27,7 @@ Every game configures push notifications through one non-secret `ScriptableObjec
 | | `EnableTelemetryReporting` | Sends truthful `notification_received` and `notification_opened` telemetry events when `campaignId` is present. |
 | | `EnableDebugLogging` | Enables verbose diagnostics with automatic FID/token redaction (`abcd...wxyz (len=N)`). |
 | | `ProviderPreference` | `AutoDetect` (default: Native Android FID Bridge on Android, No-Op in Editor), `NativeAndroidFidBridge`, or `FirebaseUnitySdk` (requires `ESS_FIREBASE_UNITY_SDK`). |
-| **Android 13+ Permission & Channel** | `PermissionPromptMode` | `ManualOnly` (recommended: prompt after tutorial via `RequestNotificationPermission()`) or `PromptOnceOnFirstInit`. |
+| **Android 13+ / iOS Permission & Channel** | `PermissionPromptMode` | `PromptOnceOnFirstInit` (default: automatically prompts once on first launch, no player login required) or `ManualOnly` (invoke `RequestNotificationPermission()` manually). |
 | | `DefaultChannelId` | Android 8+ notification channel ID (default `ess_general_alerts`). |
 | | `DefaultChannelName` | Visible channel name in Android App Notification Settings. |
 | | `DefaultChannelDescription` | Visible channel description. |

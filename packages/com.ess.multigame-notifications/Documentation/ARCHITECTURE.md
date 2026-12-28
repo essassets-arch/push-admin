@@ -76,9 +76,9 @@ ESSNotificationManager (MonoBehaviour + Main-Thread ConcurrentQueue)
 - **Android 13+ (API 33+):**
   - Requires `<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />` in `AndroidManifest.xml`.
   - Permission state is tracked independently of Firebase registration (`GRANTED`, `DENIED`, `NOT_DETERMINED`, `UNKNOWN`). **Firebase FID registration still succeeds even if the player denies notification permission** — the backend accurately records `notificationPermission = "DENIED"`.
-  - Default `PermissionPromptMode = ManualOnly`: games call `ESSNotificationManager.Instance.RequestNotificationPermission()` at a respectful moment (e.g., after completing the first level or explaining reward alerts).
+  - Default `PermissionPromptMode = PromptOnceOnFirstInit`: prompts automatically once on first app launch (no player login required), or switch to `ManualOnly` to call `ESSNotificationManager.Instance.RequestNotificationPermission()` at a custom moment.
   - `TryPromptPermissionOnce()` enforces a strict **at-most-once** prompt guard (`ess_notif_perm_prompted_v1`) and never nags a player who previously denied permission.
-  - When the player resumes the game (`OnApplicationPause(false)`), `ESSNotificationManager` detects any OS permission change (from the dialog or Android Settings), raises `OnPermissionChanged`, and re-syncs the updated permission state to the backend.
+  - When the player answers the prompt or resumes the game (`OnApplicationFocus(true)` / `OnApplicationPause(false)`), `ESSNotificationManager` detects any OS permission change immediately, raises `OnPermissionChanged`, and re-syncs the updated permission state (`GRANTED` / `DENIED`) to the backend.
 
 ---
 

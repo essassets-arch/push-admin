@@ -29,10 +29,10 @@
 - **Fix:** Include all rules from `Runtime/Android/proguard-ess-notifications.pro` in the game's `Assets/Plugins/Android/proguard-user.txt`.
 
 ## 8. Notifications Do Not Appear on Android 13+ (API 33+)
-- **Cause:** `POST_NOTIFICATIONS` permission was not declared in `AndroidManifest.xml`, has not been requested yet (`PermissionPromptMode = ManualOnly`), or was denied by the player.
+- **Cause:** `POST_NOTIFICATIONS` permission was not declared in `AndroidManifest.xml`, `PermissionPromptMode` was overridden to `ManualOnly` without calling `RequestNotificationPermission()`, or was denied by the player.
 - **Fix:**
   1. Confirm `<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />` is in `AndroidManifest.xml`.
-  2. Call `ESSNotificationManager.Instance.RequestNotificationPermission()` at a user-friendly point (e.g., after first level).
+  2. Keep the default `PermissionPromptMode = PromptOnceOnFirstInit` (or call `ESSNotificationManager.Instance.RequestNotificationPermission()` if using `ManualOnly`).
   3. Inspect `ESSNotificationManager.Instance.GetDiagnosticsSnapshot()` — if `PermissionState == Denied`, guide the player cleanly to Android App Notification Settings only if they tap an in-game "Enable Notifications" toggle.
 
 ## 9. Checking Live Diagnostics Safely (Zero Secret Leakage)

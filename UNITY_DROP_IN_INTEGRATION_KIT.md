@@ -124,9 +124,8 @@ namespace ESS.GamePush
             settings.EnablePlayIntegrityAppCheck = true;
             settings.AllowDebugAppCheckInDevBuilds = false;
 
-            // Ask Android 13+ notification permission at a natural moment (e.g., lobby / after first round)
-            // by calling ESSNotificationManager.Instance?.RequestNotificationPermission();
-            settings.PermissionPromptMode = ESSPermissionPromptMode.ManualOnly;
+            // Automatically prompt Android 13+ / iOS notification permission ONCE on first launch (no login required)
+            settings.PermissionPromptMode = ESSPermissionPromptMode.PromptOnceOnFirstInit;
             settings.DefaultChannelId = DefaultChannelId;
             settings.DefaultChannelName = DefaultChannelName;
             settings.DefaultChannelDescription = $"Daily rewards, events, and updates for {GameDisplayName}.";

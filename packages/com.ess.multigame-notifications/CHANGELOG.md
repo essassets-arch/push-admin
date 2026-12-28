@@ -4,6 +4,9 @@ All notable changes to the reusable ESS Multi-Game Push Notification Unity UPM p
 
 ## [1.4.1] — 2026-12-28
 
+### Changed
+- **Auto-Prompt Default on First Launch (`PromptOnceOnFirstInit`):** `ESSNotificationSettings.PermissionPromptMode` now defaults to `ESSPermissionPromptMode.PromptOnceOnFirstInit` (preserving enum values `ManualOnly = 0`, `PromptOnceOnFirstInit = 1` for backward compatibility) so every new or updated Android 13+ and iOS game prompts automatically once at startup without requiring player login or extra boilerplate.
+
 ### Fixed
 - **Zero-Login First-Launch Android 13–17 Permission Sync Race:**
   - `ESSAndroidNotificationBridge.getNotificationPermissionState()` no longer prematurely reports `DENIED` while the Android 13+ `POST_NOTIFICATIONS` system dialog is still open on screen (`sPermissionPromptInFlight` returns `NOT_DETERMINED` until the player responds).
