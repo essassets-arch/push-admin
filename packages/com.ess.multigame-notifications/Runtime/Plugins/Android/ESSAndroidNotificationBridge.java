@@ -16,6 +16,8 @@ import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 
 import com.google.android.gms.tasks.OnCompleteListener;
@@ -90,6 +92,8 @@ public final class ESSAndroidNotificationBridge {
     private static volatile String sPendingRegistrationJson = null;
     private static volatile String sPendingUnregistrationReason = null;
     private static volatile String sLastConsumedLaunchKey = null;
+    private static volatile boolean sPermissionPromptInFlight = false;
+    private static volatile String sLastEmittedPermission = null;
 
     private ESSAndroidNotificationBridge() {
     }
@@ -231,7 +235,7 @@ public final class ESSAndroidNotificationBridge {
                     conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
                     conn.setRequestProperty("Accept", "application/json");
                     conn.setRequestProperty("Authorization", "Bearer " + cred.trim());
-                    conn.setRequestProperty("X-ESS-SDK-Version", "1.4.0");
+                    conn.setRequestProperty("X-ESS-SDK-Version", "1.4.1");
                     conn.getOutputStream().write(bytes);
                     conn.getOutputStream().flush();
                     conn.getResponseCode();
@@ -428,6 +432,7 @@ public final class ESSAndroidNotificationBridge {
 
     /**
      * Returns "GRANTED", "DENIED", "NOT_DETERMINED", or "UNKNOWN".
+     * Never falsely reports "DENIED" while the Android 13+ system permission dialog is still open on screen.
      */
     public static String getNotificationPermissionState() {
         Context ctx = getApplicationContextSafe();
@@ -437,17 +442,39 @@ public final class ESSAndroidNotificationBridge {
 
         boolean osEnabled = areNotificationsEnabledSafe(ctx);
         if (Build.VERSION.SDK_INT < 33) {
+            sPermissionPromptInFlight = false;
             return osEnabled ? "GRANTED" : "DENIED";
         }
 
         int grant = ctx.checkSelfPermission("android.permission.POST_NOTIFICATIONS");
         if (grant == PackageManager.PERMISSION_GRANTED) {
+            sPermissionPromptInFlight = false;
             return osEnabled ? "GRANTED" : "DENIED";
+        }
+
+        // While the OS prompt is actively displayed, do not prematurely record DENIED before the player taps Allow.
+        if (sPermissionPromptInFlight) {
+            return "NOT_DETERMINED";
         }
 
         SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         boolean wasRequested = prefs.getBoolean(KEY_PERM_REQUESTED, false);
         return wasRequested ? "DENIED" : "NOT_DETERMINED";
+    }
+
+    /**
+     * Called by Unity OnApplicationFocus(true) / OnApplicationPause(false) once the host window regains focus
+     * after a translucent Android 13+ permission dialog or OS Settings visit, immediately syncing GRANTED/DENIED.
+     */
+    public static void notifyHostFocusRegained() {
+        sPermissionPromptInFlight = false;
+        String current = getNotificationPermissionState();
+        if (!current.equals(sLastEmittedPermission)) {
+            sLastEmittedPermission = current;
+            if (sInitialized) {
+                sendToUnity("OnNativePermissionChanged", current);
+            }
+        }
     }
 
     /**
@@ -461,16 +488,21 @@ public final class ESSAndroidNotificationBridge {
         }
 
         if (Build.VERSION.SDK_INT < 33) {
-            sendToUnity("OnNativePermissionChanged", getNotificationPermissionState());
+            String state = getNotificationPermissionState();
+            sLastEmittedPermission = state;
+            sendToUnity("OnNativePermissionChanged", state);
             return;
         }
 
         if (activity.checkSelfPermission("android.permission.POST_NOTIFICATIONS")
                 == PackageManager.PERMISSION_GRANTED) {
-            sendToUnity("OnNativePermissionChanged", getNotificationPermissionState());
+            String state = getNotificationPermissionState();
+            sLastEmittedPermission = state;
+            sendToUnity("OnNativePermissionChanged", state);
             return;
         }
 
+        sPermissionPromptInFlight = true;
         SharedPreferences prefs = activity.getApplicationContext()
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         prefs.edit().putBoolean(KEY_PERM_REQUESTED, true).apply();
@@ -482,7 +514,23 @@ public final class ESSAndroidNotificationBridge {
                     activity.requestPermissions(
                             new String[]{"android.permission.POST_NOTIFICATIONS"},
                             REQUEST_CODE_POST_NOTIFICATIONS);
+                    // Fallback re-checks for Android 13-17 devices whose translucent prompt does not trigger onPause
+                    Handler mainHandler = new Handler(Looper.getMainLooper());
+                    Runnable pollGrant = new Runnable() {
+                        @Override
+                        public void run() {
+                            Context appCtx = getApplicationContextSafe();
+                            if (appCtx != null
+                                    && appCtx.checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                                    == PackageManager.PERMISSION_GRANTED) {
+                                notifyHostFocusRegained();
+                            }
+                        }
+                    };
+                    mainHandler.postDelayed(pollGrant, 2000L);
+                    mainHandler.postDelayed(pollGrant, 5000L);
                 } catch (Throwable t) {
+                    sPermissionPromptInFlight = false;
                     logWarn("POST_NOTIFICATIONS request threw: " + t.getMessage());
                 }
             }

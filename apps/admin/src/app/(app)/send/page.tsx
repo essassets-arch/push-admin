@@ -1107,7 +1107,7 @@ function SendComposerContent() {
                     1. Audience &amp; Application Selection
                   </h2>
                   <p className="text-xs text-[#8E95A9]">
-                    Choose who should receive this notification — strictly isolated per application.
+                    Sends to all devices that allowed notifications for the selected game — no player login required.
                   </p>
                 </div>
               </div>
@@ -1537,7 +1537,7 @@ function SendComposerContent() {
             </div>
 
             <p className="mt-3 text-[11.5px] leading-relaxed text-[#5D657A]">
-              Calculated directly from active push subscription records (invalid, revoked, and denied devices excluded). App store downloads are tracked separately in{' '}
+              Sends automatically to every installed Android and iOS device that allowed notifications for the selected game — <strong>no game login or player account is required</strong>. Devices that tapped Don&apos;t Allow, uninstalled the game, or have expired subscriptions are excluded automatically. App store downloads are tracked separately in{' '}
               <Link href="/analytics" className="font-semibold text-[#4F46E5] hover:underline">
                 Analytics
               </Link>{' '}

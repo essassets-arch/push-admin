@@ -128,19 +128,55 @@ namespace ESS.MultiGameNotifications.Core
         {
             if (!pauseStatus && IsInitialized)
             {
-                // On resume: detect OS permission changes (e.g., after Android 13+ prompt or Settings toggle)
-                ESSNotificationPermissionState currentPerm = GetPermissionState();
-                if (currentPerm != _lastObservedPermission)
-                {
-                    _lastObservedPermission = currentPerm;
-                    HandleProviderPermissionChanged(currentPerm);
-                }
+                NotifyAndroidHostFocusRegained();
+                SyncObservedPermissionChangeIfNeeded();
 
                 // Check for any notification tap intent, flush pending registrations/telemetry, and send throttled session heartbeat
                 _provider?.PollPendingLaunchNotification();
                 _ = _registrar?.FlushPendingRegistrationAsync(_cts.Token);
                 _ = _registrar?.FlushPendingTelemetryAsync(_cts.Token);
                 _ = SendSessionHeartbeatSafeAsync(force: false);
+            }
+        }
+
+        private void OnApplicationFocus(bool hasFocus)
+        {
+            if (hasFocus && IsInitialized)
+            {
+                // Android 13+ translucent notification permission popups often fire OnApplicationFocus(true)
+                // without firing OnApplicationPause(false) — detect Allow/Deny immediately so guest and
+                // logged-in players alike sync GRANTED on their very first session!
+                NotifyAndroidHostFocusRegained();
+                SyncObservedPermissionChangeIfNeeded();
+            }
+        }
+
+        private void SyncObservedPermissionChangeIfNeeded()
+        {
+            ESSNotificationPermissionState currentPerm = GetPermissionState();
+            if (currentPerm != _lastObservedPermission)
+            {
+                _lastObservedPermission = currentPerm;
+                HandleProviderPermissionChanged(currentPerm);
+            }
+        }
+
+        private static void NotifyAndroidHostFocusRegained()
+        {
+            if (Application.platform != RuntimePlatform.Android || Application.isEditor)
+            {
+                return;
+            }
+            try
+            {
+                using (var bridge = new AndroidJavaClass("com.ess.notifications.ESSAndroidNotificationBridge"))
+                {
+                    bridge.CallStatic("notifyHostFocusRegained");
+                }
+            }
+            catch
+            {
+                // Safe no-op if native bridge is absent in Editor or non-Android builds
             }
         }
 
@@ -430,10 +466,16 @@ namespace ESS.MultiGameNotifications.Core
         {
             _mainThreadQueue.Enqueue(() =>
             {
+                _lastObservedPermission = state;
                 OnPermissionChanged?.Invoke(state);
                 if (_registrar?.CurrentRegistration != null)
                 {
                     _ = SyncRegistrationNowAsync(_registrar.CurrentRegistration);
+                }
+                else if (state == ESSNotificationPermissionState.Granted && _provider != null && _cts != null && !_cts.IsCancellationRequested)
+                {
+                    // Player tapped Allow before initial Firebase registration finished — ensure registration syncs immediately
+                    _ = _provider.RequestRegistrationAsync(_cts.Token);
                 }
             });
         }

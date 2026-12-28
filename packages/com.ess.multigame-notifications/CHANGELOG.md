@@ -2,6 +2,15 @@
 
 All notable changes to the reusable ESS Multi-Game Push Notification Unity UPM package are recorded here.
 
+## [1.4.1] — 2026-12-28
+
+### Fixed
+- **Zero-Login First-Launch Android 13–17 Permission Sync Race:**
+  - `ESSAndroidNotificationBridge.getNotificationPermissionState()` no longer prematurely reports `DENIED` while the Android 13+ `POST_NOTIFICATIONS` system dialog is still open on screen (`sPermissionPromptInFlight` returns `NOT_DETERMINED` until the player responds).
+  - Added `ESSAndroidNotificationBridge.notifyHostFocusRegained()` plus `OnApplicationFocus(bool hasFocus)` in `ESSNotificationManager` and lightweight 2s/5s post-prompt UI checks so tapping **Allow** on translucent Android 13–17 dialogs immediately syncs `GRANTED` to `/api/v1/installations/register` — even on a player's very first guest session without logging in.
+  - If a player taps **Allow** before initial Firebase registration returns, `HandleProviderPermissionChanged` proactively triggers `RequestRegistrationAsync()` so the device is never missed.
+- **SDK Wire Header & Tests:** Bumped `X-ESS-SDK-Version` to `1.4.1` and added NUnit coverage for guest (no-login) `NOT_DETERMINED → GRANTED` immediate registration sync.
+
 ## [1.4.0] — 2026-12-27
 
 ### Added

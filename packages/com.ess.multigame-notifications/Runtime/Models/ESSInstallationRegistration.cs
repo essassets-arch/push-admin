@@ -205,7 +205,7 @@ namespace ESS.MultiGameNotifications.Models
             {
                 ["installationUuid"] = installationUuid ?? string.Empty,
                 ["appVersion"] = appVersion ?? "1.0.0",
-                ["sdkVersion"] = sdkVersion ?? "1.4.0",
+                ["sdkVersion"] = sdkVersion ?? "1.4.1",
                 ["permissionStatus"] = permissionStatus ?? "UNKNOWN",
                 ["timezone"] = timezone ?? "Asia/Kolkata"
             };

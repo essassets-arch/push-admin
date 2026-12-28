@@ -693,7 +693,7 @@ namespace ESS.MultiGameNotifications.Tests.Runtime
             Assert.AreEqual(2, transport.Requests.Count);
             Assert.IsTrue(transport.Requests[1].Url.EndsWith("/api/v1/installations/heartbeat"));
             Assert.IsTrue(transport.Requests[1].Body.Contains("\"permissionStatus\":\"DENIED\""));
-            Assert.IsTrue(transport.Requests[1].Body.Contains("\"sdkVersion\":\"1.4.0\""));
+            Assert.IsTrue(transport.Requests[1].Body.Contains("\"sdkVersion\":\"1.4.1\""));
         }
 
         [Test]
@@ -730,6 +730,37 @@ namespace ESS.MultiGameNotifications.Tests.Runtime
             Assert.IsTrue(transport.Requests[1].Url.EndsWith("/api/v1/events/ingest"));
             Assert.IsTrue(transport.Requests[1].Body.Contains("\"notificationId\":\"fcm_msg_abc123\""));
             Assert.IsTrue(transport.Requests[1].Body.Contains("\"eventType\":\"notification_opened\""));
+        }
+
+        [Test]
+        public void Registrar_GuestDeviceWithoutLogin_UpdatesFromNotDeterminedToGrantedImmediately()
+        {
+            ESSNotificationSettings settings = CreateSettings("https://push-api.emperorsmartsolutions.com");
+            var store = new InMemoryKeyValueStore();
+            var transport = new FakeHttpTransport(
+                ESSNotificationResult.Ok("OK", "{\"installationCredential\":\"ess_inst_guest_1\"}", 200),
+                ESSNotificationResult.Ok("OK", "{\"installationCredential\":\"ess_inst_guest_2\"}", 200));
+            var client = CreateClient(settings, transport, isDev: false);
+            var registrar = new ESSInstallationRegistrar(settings, client, store, (_, __) => Task.CompletedTask);
+
+            var reg = new ESSProviderRegistration { Identifier = "fid_guest_allow_12345678", RegistrationType = ESSRegistrationType.Fid };
+
+            // First launch while Android 13+ dialog is still visible (no login required)
+            ESSNotificationResult r1 = registrar.SyncRegistrationAsync(
+                reg, settings.ExpectedPackageName, "1.0.41", "Android 15", "Pixel", "en", "Asia/Kolkata",
+                ESSNotificationPermissionState.NotDetermined, CancellationToken.None).GetAwaiter().GetResult();
+
+            // Player taps Allow -> OnApplicationFocus(true) re-syncs GRANTED immediately
+            ESSNotificationResult r2 = registrar.SyncRegistrationAsync(
+                reg, settings.ExpectedPackageName, "1.0.41", "Android 15", "Pixel", "en", "Asia/Kolkata",
+                ESSNotificationPermissionState.Granted, CancellationToken.None).GetAwaiter().GetResult();
+
+            Assert.IsTrue(r1.Success);
+            Assert.IsTrue(r2.Success);
+            Assert.AreEqual(2, transport.Requests.Count);
+            Assert.IsTrue(transport.Requests[0].Body.Contains("\"notificationPermission\":\"NOT_DETERMINED\""));
+            Assert.IsTrue(transport.Requests[1].Body.Contains("\"notificationPermission\":\"GRANTED\""));
+            Assert.IsTrue(transport.Requests[1].Body.Contains("\"sdkVersion\":\"1.4.1\""));
         }
 
         private static ESSNotificationSettings CreateSettings(string backendUrl)

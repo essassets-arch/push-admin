@@ -1,6 +1,6 @@
 {
   "name": "com.ess.multigame-notifications",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "displayName": "ESS Multi-Game Notifications",
   "description": "Reusable Firebase Cloud Messaging (Android FID & iOS FCM Token) push notification package for Emperor Smart Solutions Unity Android & iOS games connected to the central ESS Multi-Game Push Notification Center.",
   "unity": "2022.3",

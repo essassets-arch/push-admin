@@ -233,7 +233,7 @@ namespace ESS.MultiGameNotifications.Core
             {
                 installationUuid = InstallationUuid,
                 appVersion = string.IsNullOrWhiteSpace(appVersion) ? "1.0.0" : appVersion,
-                sdkVersion = "1.4.0",
+                sdkVersion = "1.4.1",
                 permissionStatus = ESSInstallationRegistration.PermissionToWireValue(permissionState),
                 timezone = string.IsNullOrWhiteSpace(timezone) ? "Asia/Kolkata" : timezone
             };
